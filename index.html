@@ -723,6 +723,17 @@ html,body{overscroll-behavior-y:none}
 body{-webkit-tap-highlight-color:transparent}
 @supports (-webkit-touch-callout:none){input,select,textarea{font-size:16px}}
 
+/* v19: setup screen */
+.or-line{display:flex;align-items:center;gap:10px;margin:14px 0 10px;color:var(--muted);font-size:13px}
+.or-line:before,.or-line:after{content:"";flex:1;height:1px;background:var(--line)}
+
+
+/* ===== v21: parked orders ===== */
+.foot-btns{grid-template-columns:auto auto 1fr}
+.foot-btns .btn:not(.primary){min-height:56px;border-radius:16px}
+.parked-btn{width:100%;justify-content:center;gap:8px;margin-top:8px;min-height:48px}
+.warn-box{background:#FFF1D6;color:#6B4A00;padding:10px 12px;border-radius:12px;font-size:14px}
+body.dark .warn-box{background:#4A3416;color:#F0C98A}
 </style>
 </head>
 <body>
@@ -2442,6 +2453,39 @@ function downloadFile(name, text, type) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
 }
+/* Text packing, so data can travel inside a chat message: CREMA1: gzip, CREMA0: plain. Ends with a full stop so words after it are ignored. */
+function b64FromBytes(u8) { let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode.apply(null, u8.subarray(i, i + 8192)); return btoa(s); }
+function bytesFromB64(b) { const s = atob(b), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+async function packText(str) {
+  const bytes = new TextEncoder().encode(str);
+  try {
+    if (window.CompressionStream) {
+      const cs = new CompressionStream('gzip'), w = cs.writable.getWriter(); w.write(bytes).catch(function () {}); w.close().catch(function () {});
+      return 'CREMA1:' + b64FromBytes(new Uint8Array(await new Response(cs.readable).arrayBuffer())) + '.';
+    }
+  } catch (e) { /* fall back to plain */ }
+  return 'CREMA0:' + b64FromBytes(bytes) + '.';
+}
+async function unpackText(raw) {
+  raw = String(raw || '');
+  const i1 = raw.indexOf('CREMA1:'), i0 = raw.indexOf('CREMA0:'), i = i1 >= 0 ? i1 : i0;
+  if (i < 0) return raw;   /* an ordinary file, not packed text */
+  let body = raw.slice(i + 7); const stop = body.indexOf('.'); if (stop >= 0) body = body.slice(0, stop);
+  const bytes = bytesFromB64(body.replace(/[^A-Za-z0-9+\/=]/g, ''));
+  if (i === i1) {
+    const ds = new DecompressionStream('gzip'), w = ds.writable.getWriter(); w.write(bytes).catch(function () {}); w.close().catch(function () {});
+    return new TextDecoder().decode(await new Response(ds.readable).arrayBuffer());
+  }
+  return new TextDecoder().decode(bytes);
+}
+async function copyText(textPromise) {
+  try {
+    if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': textPromise.then(t => new Blob([t], { type: 'text/plain' })) })]); return true;
+    }
+  } catch (e) { /* try the older way */ }
+  try { const t = await textPromise; await navigator.clipboard.writeText(t); return true; } catch (e) { return false; }
+}
 function downloadCSV(name, rows) {
   downloadFile(name, '\ufeff' + rows.map(r => r.map(csvCell).join(',')).join('\r\n'), 'text/csv;charset=utf-8');
 }
@@ -2452,7 +2496,7 @@ function downloadCSV(name, rows) {
 const KEY = {
   menu: 'crema.menu.v1', orders: 'crema.orders.v1', settings: 'crema.settings.v1',
   staff: 'crema.staff.v1', discounts: 'crema.discounts.v1', mods: 'crema.mods.v1',
-  shifts: 'crema.shifts.v1', expenses: 'crema.expenses.v1', log: 'crema.log.v1',
+  shifts: 'crema.shifts.v1', expenses: 'crema.expenses.v1', log: 'crema.log.v1', parked: 'crema.parked.v1',
   ingredients: 'crema.ingredients.v1', stocklog: 'crema.stocklog.v1',
   modgroups: 'crema.modgroups.v1', customers: 'crema.customers.v1', giftcards: 'crema.giftcards.v1', timeclock: 'crema.timeclock.v1', notifs: 'crema.notifs.v1'
 };
@@ -2690,7 +2734,7 @@ if (!loadedSettings.v || loadedSettings.v < 6) {
 }
 
 let me = null;                                       /* the person signed in */
-const APP_VERSION = 'v17 · 13 Nov 2026';
+const APP_VERSION = 'v22 · 17 Nov 2026';
 let installEvt = null, wakeLock = null, wakePending = false;   /* phone install prompt and screen-awake state */
 const isManager = () => !!me && me.role === 'manager';
 /* Roles: what each kind of staff member can do */
@@ -2703,7 +2747,7 @@ const ROLES = {
   bookkeeper: { label: 'Bookkeeper', desc: 'Finance view: Home, reports, transactions, expenses, the audit log, and exports. Cannot sell or change settings.', perms: ['home', 'reports', 'sales', 'expenses', 'audit', 'export'] }
 };
 const roleCan = (role, p) => { const r = ROLES[role]; return !!r && (r.perms.indexOf('*') >= 0 || r.perms.indexOf(p) >= 0); };
-const can = p => !!me && roleCan(me.role, p);
+const can = p => !!me && roleCan(me.role, p) && !(p === 'inventory' && settings.trackStock === false);
 const roleLabel = r => (ROLES[r] || { label: r }).label;
 function restoreSession() {
   try { const id = sessionStorage.getItem('crema.me'); me = staff.find(s => s.id === id && s.active) || null; } catch (e) { me = null; }
@@ -2730,6 +2774,39 @@ function newCart() { return { lines: [], type: enabledTypes()[0], ref: '', custI
 let cart = newCart();
 let pay = null;
 
+/* ---------- Parked orders: set an order aside, serve someone else, come back later ---------- */
+let parked = load(KEY.parked, []).filter(p => p && p.cart && Array.isArray(p.cart.lines) && p.cart.lines.length);
+const saveParked = () => save(KEY.parked, parked);
+const cartLinesSummary = c => c.lines.map(l => l.qty + '× ' + l.name + (l.label ? ' (' + l.label + ')' : '')).join(', ');
+function parkLabel(c) {
+  const ref = (c.ref || '').trim(), cu = c.custId ? custById(c.custId) : null;
+  if (ref) return ref;
+  if (cu) return cu.name;
+  return c.lines[0].name + (c.lines.length > 1 ? ' +' + (c.lines.length - 1) : '');
+}
+function parkAge(ts) {
+  if (new Date(ts).toDateString() !== new Date().toDateString()) return 'from ' + fmtDate(ts);
+  const m = Math.floor((Date.now() - ts) / 60000);
+  return m < 1 ? 'just now' : (m < 60 ? m + ' min ago' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min ago');
+}
+function parkedBtnHTML() { return parked.length ? '<button class="btn parked-btn" data-act="parked-open">Parked orders <span class="pill">' + parked.length + '</span></button>' : ''; }
+function parkCurrent() {
+  if (!cart.lines.length) return null;
+  const label = parkLabel(cart), t = calcTotals(cart.lines, cart.type, 0);
+  parked.push({ id: uid(), ts: Date.now(), by: me ? me.name : '', loc: settings.location, label: label, cart: JSON.parse(JSON.stringify(cart)) });
+  saveParked(); logAct('Order parked', label + ', ' + peso(t.total) + ', ' + cart.lines.length + ' line' + (cart.lines.length === 1 ? '' : 's'));
+  return label;
+}
+function openParked() {
+  if (!parked.length) { toast('No parked orders'); return; }
+  openModal('<h2>Parked orders</h2><p class="muted small" style="margin-bottom:10px">Tap Resume to bring an order back. If you are in the middle of another order, it is parked for you so nothing is lost.</p><div class="mlist">' +
+    parked.map(p => { const c = p.cart, t = calcTotals(c.lines, c.type, 0);
+      return '<div class="orow"><div><b>' + esc(p.label) + '</b> <span class="pill">' + esc(c.type) + '</span><div class="muted small">' + esc(cartLinesSummary(c)) + '</div>' +
+        '<div class="muted small">' + peso(t.total) + ' · parked ' + esc(parkAge(p.ts)) + (p.by ? ' by ' + esc(p.by) : '') + '</div></div>' +
+        '<div class="o-right"><button class="btn primary small" data-act="parked-resume" data-id="' + p.id + '">Resume</button><button class="btn small danger-o" data-act="parked-del" data-id="' + p.id + '">Delete</button></div></div>'; }).join('') +
+    '</div><div class="actions"><button class="btn" data-act="close">Close</button></div>');
+}
+
 const categories = () => {
   const all = menu.map(i => i.category).concat(settings.extraCats || []).filter((c, i, a) => a.indexOf(c) === i), ord = settings.catOrder || [];
   return all.sort((a, b) => { const x = ord.indexOf(a), y = ord.indexOf(b); return (x < 0 ? 999 : x) - (y < 0 ? 999 : y); });
@@ -2740,7 +2817,7 @@ const currentShift = () => shifts.find(s => !s.closedAt && s.location === settin
 const round4 = n => Math.round((n + Number.EPSILON) * 10000) / 10000;
 const money4 = n => '₱' + String(+Number(n).toFixed(4));
 const ingById = id => ingredients.find(g => g.id === id);
-const lowStockList = () => ingredients.filter(g => g.active !== false && g.stock <= g.par);
+const lowStockList = () => settings.trackStock === false ? [] : ingredients.filter(g => g.active !== false && g.stock <= g.par);
 function enabledTypes() { const t = ['Dine-in', 'Takeout', 'Delivery'].filter(x => settings.ot[x]); return t.length ? t : ['Dine-in']; }
 function enabledMethods() { const m = ['Cash', 'GCash', 'Maya', 'Card', 'Gift Card'].filter(x => settings.pm[x]); return m.length ? m : ['Cash']; }
 const openOrders = () => orders.filter(o => o.location === settings.location && o.date === dayKey() && !isVoid(o) && (o.prep === 'new' || o.prep === 'ready'));
@@ -2865,8 +2942,20 @@ function showSetup() {
     '<label class="f"><span>Your name</span><input id="su-name" autocomplete="off" data-focus></label>' +
     '<label class="f"><span>PIN (4 digits)</span><input id="su-pin" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></label>' +
     '<label class="f"><span>Repeat PIN</span><input id="su-pin2" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></label>' +
-    '<p class="err" id="su-err"></p><button class="btn primary big" data-act="su-save" style="width:100%">Create account</button></div>';
+    '<p class="err" id="su-err"></p><button class="btn primary big" data-act="su-save" style="width:100%">Create account</button>' +
+    '<div class="or-line"><span>or</span></div>' +
+    '<label class="btn big" style="width:100%;justify-content:center">Restore from a backup file<input type="file" id="restore-setup" hidden></label>' +
+    '<p class="muted small" style="margin-top:8px">Setting up another device, or starting again? Choose the backup file from the owner’s device. It brings the menu, staff, settings and sales, and you then sign in with the PINs from that backup.</p></div>';
   const f = $('#su-name'); if (f) f.focus();
+}
+function showDeviceLetter() {
+  const el = lockEl(); el.hidden = false;
+  el.innerHTML = '<div class="lock-card left"><img class="lock-logo" alt="Crema Coffee &amp; Ice Cream" src="' + LOGO.full + '"><h2>Backup restored</h2>' +
+    '<p class="muted" style="margin-bottom:14px">Give this device its own letter, for example B, so order numbers and customer IDs never clash with other devices. Use a different letter on every device.</p>' +
+    '<label class="f"><span>This device’s letter (1 or 2 characters)</span><input id="dv-letter" maxlength="2" autocomplete="off" data-focus></label>' +
+    '<p class="err" id="dv-err"></p><button class="btn primary big" data-act="dv-save" style="width:100%">Continue</button>' +
+    '<button class="link" data-act="dv-skip" style="margin-top:10px">This is the main device (no letter)</button></div>';
+  const f = $('#dv-letter'); if (f) f.focus();
 }
 function showLock() {
   const el = lockEl(); el.hidden = false;
@@ -2917,7 +3006,7 @@ function buildNav() {
     if (t[3] !== last) { h += '<span class="nsec">' + NAV_SECTIONS[t[3]] + '</span>'; last = t[3]; }
     const lbl = t[0] === 'sales' ? '<span class="nl">Transactions</span><span class="ns">Sales</span>' : t[1];
     h += '<button class="' + (PRIMARY.indexOf(t[0]) < 0 ? 'np' : '') + '" data-act="tab" data-v="' + t[0] + '">' + lbl +
-      (t[0] === 'queue' ? '<span class="badge" id="q-badge" hidden></span>' : '') + (t[0] === 'inventory' ? '<span class="badge bad" id="inv-badge" hidden></span>' : '') +
+      (t[0] === 'queue' ? '<span class="badge" id="q-badge" hidden></span>' : '') + (t[0] === 'order' ? '<span class="badge" id="p-badge" hidden></span>' : '') + (t[0] === 'inventory' ? '<span class="badge bad" id="inv-badge" hidden></span>' : '') +
       (t[0] === 'sales' ? '<span class="badge bad" id="v-badge" hidden></span>' : '') + (t[0] === 'team' ? '<span class="badge bad" id="t-badge" hidden></span>' : '') + '</button>';
   });
   if (vis.some(t => PRIMARY.indexOf(t[0]) < 0)) h += '<button class="more-btn" data-act="more">More<span class="badge bad" id="more-badge" hidden></span></button>';
@@ -2928,6 +3017,7 @@ function updateBadge() {
   const set = (id, n) => { const b = $(id); if (b) { const was = b.dataset.n; b.hidden = n === 0; b.textContent = n; b.dataset.n = n; if (was !== undefined && Number(was) !== n && n > 0) { b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop'); } } };
   const pins = can('team') ? staff.filter(s => s.pinReq && s.active).length : 0, low = can('inventory') ? lowStockList().length : 0;
   set('#q-badge', openOrders().length);
+  set('#p-badge', parked.length);
   set('#inv-badge', low);
   set('#v-badge', can('approve') ? pendingVoidReqs().length : 0);
   set('#t-badge', pins);
@@ -3093,14 +3183,14 @@ function renderCart() {
   el.innerHTML =
     '<div class="cart-head"><div class="cart-title"><h2>Current order</h2><button class="btn small close-cart" data-act="toggle-cart">Close</button></div>' +
       '<div class="seg" style="grid-template-columns:repeat(' + enabledTypes().length + ',1fr)">' + enabledTypes().map(x => '<button data-act="type" data-v="' + x + '" class="' + (cart.type === x ? 'on' : '') + '">' + x + '</button>').join('') + '</div>' +
-      '<input id="ref" autocomplete="off" placeholder="' + (settings.requireName ? 'Customer name or table (required)' : (cart.type === 'Dine-in' ? 'Table number or name' : 'Customer name (optional)')) + '" value="' + esc(cart.ref) + '">' + custRowHTML() + '</div>' +
+      '<input id="ref" autocomplete="off" placeholder="' + (settings.requireName ? 'Customer name or table (required)' : (cart.type === 'Dine-in' ? 'Table number or name' : 'Customer name (optional)')) + '" value="' + esc(cart.ref) + '">' + custRowHTML() + parkedBtnHTML() + '</div>' +
     '<div class="lines">' + (has ? cart.lines.map(lineHTML).join('') : '<p class="empty">Tap an item to start an order.</p>') + '</div>' +
     '<div class="cart-foot">' + extra +
       '<div class="subtotal"><span>' + count + ' item' + (count === 1 ? '' : 's') + '</span><b>' + pz(t.total) + '</b></div>' +
-      '<div class="foot-btns"><button class="btn" data-act="cart-clear"' + (has ? '' : ' disabled') + '>Clear</button>' +
+      '<div class="foot-btns"><button class="btn" data-act="cart-clear"' + (has ? '' : ' disabled') + '>Clear</button><button class="btn" data-act="park"' + (has ? '' : ' disabled') + '>Park</button>' +
       '<button class="btn primary big" data-act="charge"' + (has ? '' : ' disabled') + '>Charge ' + pz(t.total) + '</button></div></div>';
   const bar = $('#cartbar');
-  if (bar) bar.innerHTML = '<span>' + count + ' item' + (count === 1 ? '' : 's') + '</span><b>' + pz(t.total) + '</b><span>View order</span>';
+  if (bar) bar.innerHTML = '<span>' + count + ' item' + (count === 1 ? '' : 's') + '</span><b>' + pz(t.total) + '</b><span>' + (parked.length ? parked.length + ' parked · ' : '') + 'View order</span>';
   if (cartFx) { const tb = $('.subtotal b', el); if (tb) tb.classList.add('pulse'); if (bar) { bar.classList.remove('pulse'); void bar.offsetWidth; bar.classList.add('pulse'); } cartFx = null; }
 }
 /* ---------- Recipes: what an order line uses and costs ---------- */
@@ -3615,7 +3705,7 @@ function afterShiftChange() { updateBadge(); setTab(ui.tab); }
 function openCloseShift() {
   const s = currentShift(); if (!s) return;
   const n = shiftNumbers(s);
-  openModal('<h2>Close shift</h2>' +
+  openModal('<h2>Close shift</h2>' + (parked.length ? '<p class="warn-box" style="margin-bottom:10px">' + parked.length + ' parked order' + (parked.length === 1 ? ' is' : 's are') + ' still waiting and unpaid. Resume or delete ' + (parked.length === 1 ? 'it' : 'them') + ' before you finish for the day.</p>' : '') +
     '<div class="trow"><span>Opening cash</span><span>' + peso(s.openingCash) + '</span></div>' +
     '<div class="trow"><span>+ Cash sales</span><span>' + peso(n.cash) + '</span></div>' +
     '<div class="trow"><span>+ Cash in</span><span>' + peso(n.ins) + '</span></div>' +
@@ -3868,6 +3958,7 @@ function onSettingChange(t, isChange) {
   if (isChange) logAct('Setting changed', path + ' = ' + val);
   if (path === 'anim') applyTheme();
   if (path === 'keepAwake') applyWake();
+  if (path === 'trackStock') { buildNav(); updateBadge(); showWarn(); }
   if ($('#co-preview')) $('#co-preview').innerHTML = checkoutPreviewHTML();
   if (path === 'paper' || path.indexOf('tax') === 0 || path === 'serviceCharge' || ['shopName', 'tagline', 'printLogo', 'address', 'phone', 'tin', 'footer'].indexOf(path) >= 0) renderReceiptPreview();
 }
@@ -3914,25 +4005,39 @@ function saveDiscount(id) {
 }
 
 /* ---- backup ---- */
-function exportBackup() {
+function backupBuild() {
   settings.lastBackup = Date.now(); saveSettings();
-  const data = { app: 'crema-pos', version: 4, exportedAt: new Date().toISOString(), menu: menu, orders: orders, settings: settings, staff: staff, discounts: discounts, mods: mods, shifts: shifts, expenses: expenses, log: actlog, ingredients: ingredients, stocklog: stocklog, customers: customers, giftcards: giftcards, timeclock: timeclock, notifs: notifs, modgroups: modGroups };
-  downloadFile('crema-pos-backup-' + dayKey() + '.json', JSON.stringify(data, null, 2), 'application/json');
+  const data = { app: 'crema-pos', version: 4, exportedAt: new Date().toISOString(), menu: menu, orders: orders, settings: settings, staff: staff, discounts: discounts, mods: mods, shifts: shifts, expenses: expenses, log: actlog, ingredients: ingredients, stocklog: stocklog, modgroups: modGroups, customers: customers, giftcards: giftcards, timeclock: timeclock, notifs: notifs };
+  return { name: 'crema-pos-backup-' + dayKey() + '.txt', text: JSON.stringify(data, null, 2) };
+}
+function exportBackup() {
+  const f = backupBuild();
+  downloadFile(f.name, f.text, 'text/plain');
   logAct('Backup downloaded', ''); showWarn();
 }
-function importBackup(file) {
+async function shareBackup() {
+  const f = backupBuild();
+  try {
+    const file = new File([f.text], f.name, { type: 'text/plain' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Crema POS backup' }); logAct('Backup shared', ''); showWarn(); toast('Backup sent'); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  downloadFile(f.name, f.text, 'text/plain'); logAct('Backup downloaded', ''); showWarn();
+}
+function importBackup(file, fresh) {
   const rd = new FileReader();
   rd.onload = async function () {
     let d;
     try { d = JSON.parse(rd.result); } catch (e) { toast('That file is not a valid backup'); return; }
     const ok = d && d.app === 'crema-pos' && Array.isArray(d.menu) && Array.isArray(d.orders) && d.settings && Array.isArray(d.settings.locations);
     if (!ok) { toast('That file is not a Crema POS backup'); return; }
-    if (!(await confirmBox('Replace the current menu, orders and settings with this backup?', 'Replace', true))) return;
+    if (!fresh && !(await confirmBox('Replace the current menu, orders and settings with this backup?', 'Replace', true))) return;
     menu = cleanList(d.menu, i => Array.isArray(i.prices));
     orders = cleanList(d.orders, o => Array.isArray(o.lines));
     settings = Object.assign(settings, d.settings);
     normalizeSettings();
+    if (fresh) settings.deviceCode = '';
     const st = cleanList(d.staff); if (st.some(s => s.role === 'manager' && s.active)) staff = st;
+    if (fresh && !staff.some(s => s.active && s.role === 'manager')) { toast('That backup has no owner account'); return; }
     if (Array.isArray(d.discounts)) discounts = cleanList(d.discounts);
     if (Array.isArray(d.mods)) mods = cleanList(d.mods);
     if (Array.isArray(d.shifts)) shifts = cleanList(d.shifts);
@@ -3952,7 +4057,7 @@ function importBackup(file) {
     me = me ? (staff.find(s => s.id === me.id && s.active) || null) : null;
     logAct('Backup restored', '');
     renderLoc(); showWarn();
-    if (!me) { setSession(); showLock(); return; }
+    if (!me) { setSession(); if (fresh) showDeviceLetter(); else showLock(); return; }
     buildNav(); renderUser(); setTab('settings'); toast('Backup restored');
   };
   rd.readAsText(file);
@@ -4524,11 +4629,11 @@ function renderAnalytics() {
   const dv = (Object.keys(cur.discBy).length ? '<b class="small">Discounts</b>' + hbarsHTML(Object.keys(cur.discBy).map(n => ({ label: n, v: cur.discBy[n].amt, extra: cur.discBy[n].n + '×' })), peso) : '<p class="muted small">No discounts given.</p>') +
     '<div style="height:10px"></div>' + (cur.vd.length ? '<b class="small">Voided orders (' + cur.vd.length + ', ' + peso(cur.voidAmt) + ')</b>' + hbarsHTML(Object.keys(cur.voidBy).map(n => ({ label: n, v: cur.voidBy[n].amt, extra: cur.voidBy[n].n + '×' })), peso) : '<p class="muted small">No voided orders.</p>');
   const lows = lowStockList();
-  const usageRows = Object.keys(cur.usage).map(id => { const g = ingById(id); return g ? { label: g.name, v: round2(cur.usage[id] * g.cost), extra: n2(cur.usage[id]) + ' ' + g.unit } : null; }).filter(Boolean).sort((a, b) => b.v - a.v).slice(0, 6);
   const stockValue = n2(sum(ingredients, g => Math.max(g.stock, 0) * g.cost));
-  const inv = '<div class="sgrid" style="margin-top:0"><div class="stat"><span>Stock value</span><b>' + peso(stockValue) + '</b></div><div class="stat"><span>Low or out</span><b' + (lows.length ? ' style="color:#8A4B00"' : '') + '>' + lows.length + '</b></div></div>' +
+  const inv0 = '<div class="sgrid" style="margin-top:0"><div class="stat"><span>Stock value</span><b>' + peso(stockValue) + '</b></div><div class="stat"><span>Low or out</span><b' + (lows.length ? ' style="color:#8A4B00"' : '') + '>' + lows.length + '</b></div></div>' +
     (lows.length ? '<div class="tbl s3"><div class="tr th"><span>Ingredient</span><span>Have</span><span>Par</span></div>' + lows.slice(0, 8).map(g => '<div class="tr"><span>' + esc(g.name) + '</span><span><span class="pill ' + STATUS_PILL[ingStatus(g)] + '">' + n2(g.stock) + ' ' + esc(g.unit) + '</span></span><span>' + n2(g.par) + '</span></div>').join('') + '</div>' : (ingredients.length ? '<p class="muted small">All ingredients are above par.</p>' : '<p class="muted small">No ingredients set up yet.</p>')) +
-    (usageRows.length ? '<b class="small" style="display:block;margin-top:12px">Biggest ingredient costs this period</b>' + hbarsHTML(usageRows, peso) : '');
+    ingredientsUsedHTML(cur, rg, f);
+  const inv = settings.trackStock === false ? ingredientsUsedHTML(cur, rg, f) : inv0;
   const sh = cur.shifts, shDiff = round2(sum(sh, s => s.diff || 0));
   const cash = sh.length ? '<div class="sgrid" style="margin-top:0"><div class="stat"><span>Shifts closed</span><b>' + sh.length + '</b></div><div class="stat"><span>Over / short</span><b class="diff ' + (shDiff === 0 ? 'ok' : 'bad') + '">' + (shDiff === 0 ? 'Balanced' : (shDiff > 0 ? '+' : '−') + peso(Math.abs(shDiff))) + '</b></div></div>' +
     '<div class="tbl s3"><div class="tr th"><span>Shift</span><span>Sales</span><span>Drawer</span></div>' + sh.slice().sort((a, b) => b.closedAt - a.closedAt).slice(0, 6).map(s => '<div class="tr"><span>' + esc(fmtDate(s.openedAt)) + ' · ' + esc(s.openedBy) + '</span><span>' + peso(s.snap.sales) + '</span><span class="diff ' + (s.diff === 0 ? 'ok' : 'bad') + '">' + (s.diff === 0 ? 'OK' : (s.diff > 0 ? '+' : '−') + peso(Math.abs(s.diff))) + '</span></div>').join('') + '</div>' : '<p class="muted small">No shifts were closed in this period.</p>';
@@ -4539,7 +4644,7 @@ function renderAnalytics() {
   const locs2 = f.loc === '__all' && settings.locations.length > 1 && locNames.length ? sectionCard('Main shop vs pop-up events', '<div class="tbl s5"><div class="tr th"><span>Location</span><span>Orders</span><span>Sales</span><span>Costs</span><span>Profit</span></div>' + locNames.sort((a, b) => cur.byLoc[b].sales - cur.byLoc[a].sales).map(n => { const l = cur.byLoc[n]; const pr = round2(l.sales - l.cogs - l.opex); return '<div class="tr"><span>' + esc(n) + '</span><span>' + l.orders + '</span><span>' + peso(round2(l.sales)) + '</span><span>' + peso(round2(l.cogs + l.opex)) + '</span><span class="diff ' + (pr < 0 ? 'bad' : 'ok') + '">' + peso(pr) + '</span></div>'; }).join('') + '</div>', 'Costs are ingredient cost plus expenses logged at that location.', 'span2') : '';
   const rangeLabel = new Date(rg.a).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' }) + (rg.b - rg.a > DAYMS ? ' – ' + new Date(rg.b - 1).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
 
-  $('#view').innerHTML = '<div class="page wide an' + (fx ? ' fx' : '') + '"><div class="page-head no-print"><h2>Business dashboard</h2><div class="btnrow"><button class="btn" data-act="an-csv">Daily CSV</button><button class="btn" data-act="an-items-csv">Sold items CSV</button><button class="btn primary" data-act="an-print">Print / PDF</button></div></div>' +
+  $('#view').innerHTML = '<div class="page wide an' + (fx ? ' fx' : '') + '"><div class="page-head no-print"><h2>Business dashboard</h2><div class="btnrow">' + (can('export') ? '<button class="btn" data-act="ai-export">Data for AI</button>' : '') + '<button class="btn" data-act="an-csv">Daily CSV</button><button class="btn" data-act="an-items-csv">Sold items CSV</button><button class="btn primary" data-act="an-print">Print / PDF</button></div></div>' +
     '<div class="bar wide no-print"><select data-an="period">' + optHTML(AN_PERIODS, f.period) + '</select>' +
     (f.period === 'custom' ? '<input type="date" data-an="from" value="' + esc(f.from) + '"><input type="date" data-an="to" value="' + esc(f.to) + '">' : '') +
     '<select data-an="loc">' + optHTML(locs, f.loc) + '</select></div>' +
@@ -4584,6 +4689,31 @@ function printAnalytics() {
   document.body.classList.add('print-page');
   window.print();
   setTimeout(function () { document.body.classList.remove('print-page'); }, 600);
+}
+
+/* ---- ingredients used, worked out from sales and recipes ---- */
+function usageRowsFor(cur, rg) {
+  const days = Math.max(1, (Math.min(rg.b, Date.now()) - rg.a) / DAYMS);
+  return Object.keys(cur.usage).map(id => { const g = ingById(id); return g ? { g: g, used: cur.usage[id], cost: round2(cur.usage[id] * g.cost), left: cur.usage[id] > 0 ? Math.max(g.stock, 0) / (cur.usage[id] / days) : null } : null; }).filter(Boolean).sort((a, b) => b.cost - a.cost);
+}
+function ingredientsUsedHTML(cur, rg, f) {
+  const rows = usageRowsFor(cur, rg), track = settings.trackStock !== false;
+  let noRecipe = 0;
+  orders.filter(o => o.ts >= rg.a && o.ts < rg.b && !isVoid(o) && (f.loc === '__all' || o.location === f.loc)).forEach(o => (o.lines || []).forEach(l => { if (!Object.keys(lineUsage(l)).length) noRecipe += l.qty; }));
+  const left = r => r.left === null || !track ? '—' : (r.left >= 99 ? '99+' : '<span class="pill ' + (r.left < 3 ? 'warn' : '') + '">' + r.left.toFixed(1) + '</span>');
+  return '<b class="small" style="display:block;margin-top:12px">Ingredients used (worked out from sales and recipes)</b>' +
+    (rows.length ? '<div class="tbl s5"><div class="tr th"><span>Ingredient</span><span>Used</span><span>Cost</span><span>In stock</span><span>Days left</span></div>' +
+      rows.slice(0, 12).map(r => '<div class="tr"><span>' + esc(r.g.name) + '</span><span>' + n2(r.used) + ' ' + esc(r.g.unit) + '</span><span>' + peso(r.cost) + '</span><span>' + (track ? n2(r.g.stock) + ' ' + esc(r.g.unit) : '—') + '</span><span>' + left(r) + '</span></div>').join('') + '</div>' +
+      (rows.length > 12 ? '<p class="muted small">Top 12 of ' + rows.length + ' by cost. Download the CSV for the full list.</p>' : '')
+      : '<p class="muted small">No ingredient use in this period. Add recipes under Inventory → Recipes &amp; costs, then sell something.</p>') +
+    (noRecipe ? '<p class="muted small">' + noRecipe + ' item' + (noRecipe === 1 ? '' : 's') + ' sold ' + (noRecipe === 1 ? 'has' : 'have') + ' no recipe, so ' + (noRecipe === 1 ? 'its' : 'their') + ' ingredients are not counted.</p>' : '') +
+    (rows.length ? '<div class="btnrow no-print" style="margin-top:8px"><button class="btn small" data-act="usage-csv">Download ingredients used (CSV)</button></div>' : '');
+}
+function exportUsageCSV() {
+  const rg = anRange(), cur = analyze(rg.a, rg.b, ui.an.loc), track = settings.trackStock !== false;
+  const rows = [['Ingredient', 'Unit', 'Used', 'Unit cost', 'Cost of use', 'In stock', 'Par level', 'Days of stock left']];
+  usageRowsFor(cur, rg).forEach(r => rows.push([r.g.name, r.g.unit, round4(r.used), r.g.cost, r.cost, track ? r.g.stock : '', track ? r.g.par : '', r.left === null || !track ? '' : round2(r.left)]));
+  downloadCSV('crema-ingredients-used-' + dayKey() + '.csv', rows);
 }
 
 /* =====================================================================
@@ -5418,29 +5548,38 @@ function qrCardHTML() {
 }
 function syncBuild(range) {
   const r = periodRange(range), inR = ts => ts >= r[0] && ts < r[1];
-  const data = { app: 'crema-pos-sync', version: 1, exportedAt: new Date().toISOString(), sentBy: me ? me.name : '', location: settings.location, orders: orders.filter(o => inR(o.ts)), expenses: expenses.filter(e => inR(e.ts)), shifts: shifts.filter(s => inR(s.openedAt)), timeclock: timeclock.filter(e => inR(e.inAt)), stocklog: stocklog.filter(e => inR(e.ts)) };
+  const data = { app: 'crema-pos-sync', version: 1, exportedAt: new Date().toISOString(), sentBy: me ? me.name : '', location: settings.location, orders: orders.filter(o => inR(o.ts)), expenses: expenses.filter(e => inR(e.ts)), shifts: shifts.filter(s => inR(s.openedAt)), timeclock: timeclock.filter(e => inR(e.inAt)), stocklog: settings.trackStock !== false && can('inventory') ? stocklog.filter(e => inR(e.ts)) : [] };
   const who = me ? '-' + me.name.toLowerCase().replace(/[^a-z0-9]+/g, '') : '';
-  return { data: data, name: 'crema-sales-sync-' + dayKey() + who + '.json', text: JSON.stringify(data) };
+  return { data: data, name: 'crema-sales-sync-' + dayKey() + who + '.txt', text: JSON.stringify(data) };
 }
 function syncExport(range) {
   const f = syncBuild(range);
-  downloadFile(f.name, f.text, 'application/json');
+  downloadFile(f.name, f.text, 'text/plain');
   logAct('Sync file downloaded', f.data.orders.length + ' orders');
 }
 const SD_RANGES = [['today', 'Today'], ['yesterday', 'Yesterday'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['all', 'Everything on this device']];
 function sdSummary(range) { const d = syncBuild(range).data; return d.orders.length + ' orders, ' + d.expenses.length + ' expenses, ' + d.shifts.length + ' shifts, ' + d.timeclock.length + ' time clock entries'; }
 function openSendData() {
   openModal('<h2>Send data to owner</h2>' +
-    '<p class="muted small" style="margin-bottom:10px">This makes a file with this device’s sales, expenses, shifts and time clock records. Send it to the owner by message or email. The owner loads it under Settings → Share and devices → Merge a sync file. It has no PINs or settings.</p>' +
+    '<p class="muted small" style="margin-bottom:10px">This makes a file with this device’s sales, expenses, shifts and time clock records. Send it to the owner by message or email. The owner loads it under Settings → Share and devices → Merge a sync file. It has sales only: no PINs, settings, or ingredient lists. The owner’s device works out the ingredients used from the sales.</p>' +
     '<label class="f"><span>Which days?</span><select id="sd-range">' + optHTML(SD_RANGES, 'today') + '</select></label>' +
     '<p class="muted small" id="sd-sum" style="margin:-4px 0 12px">' + esc(sdSummary('today')) + '</p>' +
-    '<div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="sd-go">' + (navigator.share ? 'Send file' : 'Download file') + '</button></div>');
+    '<textarea id="sd-text" rows="4" readonly hidden style="width:100%;margin-bottom:10px"></textarea>' +
+    '<div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn" data-act="sd-copy">Copy as text</button><button class="btn primary" data-act="sd-go">' + (navigator.share ? 'Send file' : 'Download file') + '</button></div>');
+}
+async function sendDataCopy() {
+  const range = $('#sd-range') ? $('#sd-range').value : 'today', f = syncBuild(range), packed = packText(f.text);
+  const done = await copyText(packed), text = await packed, sum = $('#sd-sum'); if (!sum) return;
+  logAct('Data copied as text for owner', f.data.orders.length + ' orders');
+  const long = text.length > 15000;
+  if (done) sum.textContent = 'Copied ' + text.length.toLocaleString() + ' characters. Paste it into a message to the owner.' + (long ? ' This is long and some chat apps may cut it. If so, use Send file, or choose fewer days.' : '');
+  else { const ta = $('#sd-text'); ta.hidden = false; ta.value = text; ta.focus(); ta.select(); sum.textContent = 'Could not copy by itself. Copy all the text below and paste it into a message to the owner.'; }
 }
 async function sendDataGo() {
   const range = $('#sd-range') ? $('#sd-range').value : 'today', f = syncBuild(range);
   logAct('Data sent to owner', f.data.orders.length + ' orders, ' + (SD_RANGES.find(r => r[0] === range) || ['', range])[1]);
   try {
-    const file = new File([f.text], f.name, { type: 'application/json' });
+    const file = new File([f.text], f.name, { type: 'text/plain' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({ files: [file], title: 'Crema sales data', text: 'Crema sales data from ' + (me ? me.name : 'staff') });
       closeModal(); toast('Data sent'); return;
@@ -5448,24 +5587,268 @@ async function sendDataGo() {
   } catch (e) {
     if (e && e.name === 'AbortError') return;   /* they closed the share sheet */
   }
-  downloadFile(f.name, f.text, 'application/json'); closeModal(); toast('File saved. Send it to the owner.');
+  downloadFile(f.name, f.text, 'text/plain'); closeModal(); toast('File saved. Send it to the owner.');
 }
 function syncMerge(d) {
   const addNew = (local, inc0) => { const inc = cleanList(inc0); const have = {}; local.forEach(x => { have[x.id] = x; }); let add = 0, upd = 0; const fresh = []; inc.forEach(x => { const l = have[x.id]; if (!l) { local.push(x); fresh.push(x); add++; } else if (x.status === 'voided' && l.status !== 'voided') { Object.assign(l, x); upd++; } }); return { add: add, upd: upd, fresh: fresh }; };
+  /* The owner's device works out ingredient use from the sales, with its own recipes and costs. */
+  const keep = {}, wasVoid = {};
+  orders.forEach(x => { keep[x.id] = { usage: x.usage, deducted: x.deducted, cogs: x.cogs, lines: x.lines, stockReturned: x.stockReturned }; wasVoid[x.id] = x.status === 'voided'; });
   const o = addNew(orders, d.orders || []);
-  o.fresh.forEach(x => { if (x.deducted && x.usage) Object.keys(x.usage).forEach(id => { const g = ingById(id); if (g) g.stock = round4(g.stock - x.usage[id]); }); });
+  let stockChanged = false;
+  orders.forEach(x => {
+    const k = keep[x.id];
+    if (k) {   /* an order we already had: a void update must not overwrite what was worked out here */
+      Object.assign(x, k);
+      if (x.status === 'voided' && !wasVoid[x.id] && x.deducted && x.usage && !x.stockReturned && settings.trackStock !== false) {
+        Object.keys(x.usage).forEach(id => { const g = ingById(id); if (g) g.stock = round4(g.stock + x.usage[id]); });
+        x.stockReturned = true; stockChanged = true;
+      }
+    }
+  });
+  o.fresh.forEach(x => {
+    const usage = {};
+    (x.lines || []).forEach(l => { const lu = lineUsage(l); l.cogs = round2(sum(Object.keys(lu), id => { const g = ingById(id); return g ? g.cost * lu[id] : 0; })); Object.keys(lu).forEach(id => { usage[id] = round4((usage[id] || 0) + lu[id]); }); });
+    x.usage = usage; x.cogs = round2(sum(x.lines || [], l => l.cogs || 0)); x.deducted = false; x.rush = false; delete x.stockReturned;
+    if (x.status !== 'voided' && settings.trackStock !== false) {
+      Object.keys(usage).forEach(id => { const g = ingById(id); if (g) g.stock = round4(g.stock - usage[id]); });
+      x.deducted = true; stockChanged = true;
+    }
+  });
+  if (stockChanged) logAct('Ingredients updated from sales', o.fresh.length + ' merged orders');
   const e = addNew(expenses, d.expenses || []), s = addNew(shifts, d.shifts || []), t = addNew(timeclock, d.timeclock || []), l = addNew(stocklog, d.stocklog || []);
   const known = settings.locations; o.fresh.concat(s.fresh).forEach(x => { if (x.location && known.indexOf(x.location) < 0) known.push(x.location); });
   saveOrders(); saveExpenses(); saveShifts(); saveTimeclock(); saveStocklog(); saveIngredients(); saveSettings(); renderLoc();
   logAct('Sales merged from another device', o.add + ' new orders, ' + o.upd + ' voids updated, ' + e.add + ' expenses, ' + s.add + ' shifts');
   toast(o.add + ' orders, ' + e.add + ' expenses and ' + s.add + ' shifts added');
 }
+async function parseSyncText(raw) {
+  try {
+    const d = JSON.parse(await unpackText(raw));
+    return d && d.app === 'crema-pos-sync' ? { d: d } : { err: 'That is not a Crema sales sync file' };
+  } catch (e) { return { err: String(raw).indexOf('CREMA') >= 0 ? 'That could not be read. Make sure you copied the whole message.' : 'That does not look like sync text from the app. Paste the whole message you were sent.' }; }
+}
+async function mergeData(d) {
+  if (await confirmBox('Add ' + (d.orders || []).length + ' orders, ' + (d.expenses || []).length + ' expenses and ' + (d.shifts || []).length + ' shifts from this file? Records you already have are skipped.', 'Add records', false)) { syncMerge(d); if (ui.tab === 'settings') renderSettings(); }
+}
 function importSync(file) {
   readFileText(file, async function (text) {
-    let d; try { d = JSON.parse(text); } catch (e) { toast('That file is not a valid sync file'); return; }
-    if (!d || d.app !== 'crema-pos-sync') { toast('That is not a Crema sales sync file'); return; }
-    if (await confirmBox('Add ' + (d.orders || []).length + ' orders, ' + (d.expenses || []).length + ' expenses and ' + (d.shifts || []).length + ' shifts from this file? Records you already have are skipped.', 'Add records', false)) { syncMerge(d); if (ui.tab === 'settings') renderSettings(); }
+    const r = await parseSyncText(text);
+    if (r.err) { toast(r.err); return; }
+    await mergeData(r.d);
   });
+}
+
+/* =====================================================================
+   DATA FOR AI: one text file with tidy tables and a built-in guide
+   ===================================================================== */
+const AI_PERIODS = [['30d', 'Last 30 days'], ['7d', 'Last 7 days'], ['90d', 'Last 90 days'], ['month', 'This month'], ['lastmonth', 'Last month'], ['all', 'All data on this device']];
+function aiRange(p) {
+  if (p === '90d') { const t = periodRange('today'); return [t[0] - 89 * 86400000, t[1]]; }
+  if (p === 'lastmonth') { const n = new Date(); return [new Date(n.getFullYear(), n.getMonth() - 1, 1).getTime(), new Date(n.getFullYear(), n.getMonth(), 1).getTime()]; }
+  return periodRange(p);
+}
+const aiTs = ts => { if (!ts) return ''; const d = new Date(ts); return dayKey(d) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); };
+function aiCell(v) {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  const t = String(v).replace(/\r?\n/g, ' ');
+  return /[",]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+}
+function aiSlug(m) { return String(m).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''); }
+
+function buildAIExport(period, personal) {
+  personal = !!personal && isManager();
+  const rg = aiRange(period), inR = ts => ts >= rg[0] && ts < rg[1], DAYN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const ords = orders.filter(o => inR(o.ts)).sort((a, b) => a.ts - b.ts), live = ords.filter(o => !isVoid(o));
+  const keepRef = ref => { ref = String(ref || '').trim(); return personal || /^(table|tbl)\b|^#?\d{1,3}[a-z]?$/i.test(ref) ? ref : ''; };
+  const mask = c => personal ? c : '****' + String(c || '').slice(-4);
+  const T = [];
+  const add = (name, about, cols, rows) => T.push({ name: name, about: about, cols: cols, rows: rows });
+  const ingName = id => { const g = ingById(id); return g ? g.name : id; };
+  const ingUnit = id => { const g = ingById(id); return g ? g.unit : ''; };
+
+  /* ---- sales ---- */
+  add('orders', 'One row per order (the main sales table).', [
+    ['order_id', 'Unique id. Join to order_lines, order_line_addons and payments.'], ['order_no', 'Receipt number, e.g. #A-014 (device letter, then running number for the day).'], ['device', 'Device letter that took the order (blank = main device).'],
+    ['date', 'Local date YYYY-MM-DD.'], ['time', 'Local time HH:MM:SS.'], ['weekday', 'Mon to Sun.'], ['hour', 'Hour of day 0-23.'], ['location', 'Branch or pop-up where it was sold.'], ['order_type', 'Dine-in, Takeout or Delivery.'],
+    ['table_or_name', 'Table number or label typed by the cashier.'], ['status', 'paid or voided. Voided orders are NOT sales.'], ['void_reason', 'Reason for the void.'], ['voided_by', 'Manager who approved the void.'], ['voided_at', 'When it was voided.'],
+    ['cashier', 'Staff member who took the order.'], ['shift_id', 'Join to shifts.'], ['customer_code', 'Customer ID if one was attached (join to customers).'],
+    ['subtotal', 'Sum of line totals before discounts and service charge.'], ['discount', 'Discount amount in PHP.'], ['discount_name', 'Which discount (e.g. Senior Citizen).'], ['discount_approved_by', 'Manager who approved the discount.'],
+    ['loyalty_discount', 'Value of loyalty points redeemed.'], ['points_redeemed', 'Loyalty points used.'], ['points_earned', 'Loyalty points earned.'], ['service_charge', 'Service charge added.'], ['tax', 'VAT amount on the order (0 if VAT is off).'],
+    ['tax_inclusive', 'true if tax is already inside the prices.'], ['total', 'Amount the customer paid. NET SALES for the order.'], ['payment_methods', 'Methods used, joined with +.'], ['items', 'Number of items on the order.'],
+    ['ingredient_cost', 'Ingredient cost calculated from recipes (0 if items have no recipe).'], ['gross_profit', 'total minus ingredient_cost.'], ['prep_seconds', 'Seconds from payment to marked ready (blank if never marked).'],
+    ['pickup_wait_seconds', 'Seconds from ready to done (blank if not recorded).'], ['rush_sale', 'true if sold while an ingredient was out of stock.']
+  ], ords.map(o => { const d = new Date(o.ts), items = sum(o.lines || [], l => l.qty); return [
+    o.id, orderNo(o), o.dev || '', o.date || dayKey(d), pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()), DAYN[d.getDay()], d.getHours(), o.location, o.type, keepRef(o.ref), o.status || 'paid',
+    isVoid(o) ? (o.voidReason || '') : '', isVoid(o) ? (o.voidBy || '') : '', isVoid(o) ? aiTs(o.voidTs) : '', o.cashier || '', o.shiftId || '', o.customerCode || '',
+    o.subtotal, o.discount || 0, o.discountName || '', o.discountBy || '', o.loyaltyDiscount || 0, o.pointsRedeemed || 0, o.pointsEarned || 0, o.service || 0, o.tax || 0, !!o.taxInclusive, o.total, o.method || '', items,
+    o.cogs || 0, round2((o.total || 0) - (o.cogs || 0)), o.readyAt ? Math.round((o.readyAt - o.ts) / 1000) : '', o.doneAt && o.readyAt ? Math.round((o.doneAt - o.readyAt) / 1000) : '', !!o.rush]; }));
+
+  const lineRows = [], addonRows = [];
+  ords.forEach(o => (o.lines || []).forEach((l, i) => {
+    const ms = l.mods || [], addOn = round2(sum(ms, m => m.price * (m.qty || 1)));
+    lineRows.push([o.id, i + 1, l.itemId || '', l.name, l.cat || '', l.label || '', l.qty, l.price, round2(l.price - addOn), addOn, round2(l.price * l.qty), l.cogs || 0, l.note || '']);
+    ms.forEach(m => addonRows.push([o.id, i + 1, m.id || '', m.name, m.group || '', m.price, m.qty || 1, round2(m.price * (m.qty || 1) * l.qty)]));
+  }));
+  add('order_lines', 'One row per item on an order. line_total = unit_price x qty (add-ons are included in unit_price).', [
+    ['order_id', 'Join to orders.'], ['line_no', 'Position on the order.'], ['item_id', 'Join to menu_items (may be blank for deleted items).'], ['item_name', 'Item name when sold.'], ['category', 'Menu category.'], ['size', 'Size label (S, M, L) or blank.'],
+    ['qty', 'Quantity.'], ['unit_price', 'Price per unit including add-ons.'], ['base_price', 'Price per unit without add-ons.'], ['addons_per_unit', 'Add-ons cost per unit.'], ['line_total', 'unit_price x qty.'], ['ingredient_cost', 'Ingredient cost for the whole line.'], ['note', 'Free-text note typed by the cashier.']
+  ], lineRows);
+  add('order_line_addons', 'Add-ons chosen on a line (shots, syrups, temperature, sweetness, ice...).', [
+    ['order_id', 'Join to orders.'], ['line_no', 'Join to order_lines.'], ['addon_id', 'Join to addons.'], ['addon_name', 'Name.'], ['addon_group', 'Group, e.g. Temperature or Flavor syrup.'], ['addon_unit_price', 'Price each.'], ['addon_qty', 'How many per item.'], ['addon_total', 'Price x qty x line quantity.']
+  ], addonRows);
+  const payRows = []; ords.forEach(o => orderPayments(o).forEach(p => payRows.push([o.id, p.method, p.amount, p.tendered == null ? '' : p.tendered, p.ref || '', p.balAfter == null ? '' : p.balAfter])));
+  add('payments', 'One row per payment (an order can be paid with several methods).', [['order_id', 'Join to orders.'], ['method', 'Cash, GCash, Maya, Card or Gift Card.'], ['amount', 'Amount applied to the order.'], ['cash_tendered', 'Cash handed over (cash only).'], ['reference', 'Reference number typed by the cashier.'], ['gift_card_balance_after', 'Gift card balance after this payment.']], payRows);
+
+  /* ---- money in and out ---- */
+  add('expenses', 'Business expenses (rent, supplies, ingredients...).', [['expense_id', 'Unique id.'], ['date', 'Date of the expense.'], ['category', 'Category.'], ['description', 'What it was for.'], ['amount', 'PHP.'], ['location', 'Branch.'], ['paid_from_drawer', 'true if paid from the cash drawer.'], ['shift_id', 'Shift whose drawer paid it.'], ['recorded_by', 'Staff who logged it.']],
+    expenses.filter(e => inR(e.ts)).sort((a, b) => a.ts - b.ts).map(e => [e.id, e.date, e.category, e.desc || '', e.amount, e.location, !!e.fromDrawer, e.shiftId || '', e.by || '']));
+  const shs = shifts.filter(x => inR(x.openedAt)).sort((a, b) => a.openedAt - b.openedAt);
+  add('shifts', 'Cash drawer shifts. difference = counted_cash - expected_cash (negative = short).', [['shift_id', 'Unique id.'], ['location', 'Branch.'], ['opened_at', 'Start.'], ['opened_by', 'Who opened.'], ['closed_at', 'End (blank if still open).'], ['closed_by', 'Who closed.'], ['opening_cash', 'Cash counted at opening.'], ['counted_cash', 'Cash counted at closing.'], ['expected_cash', 'What the system expected.'], ['difference', 'Over/short.'], ['orders', 'Paid orders in the shift.'], ['sales', 'Sales in the shift.'], ['note', 'Closing note.']],
+    shs.map(x => { const n = shiftNumbers(x); return [x.id, x.location, aiTs(x.openedAt), x.openedBy || '', aiTs(x.closedAt), x.closedBy || '', x.openingCash, x.closedAt ? x.counted : '', x.closedAt ? x.expected : '', x.closedAt ? x.diff : '', n.orders, n.sales, x.note || '']; }));
+  const mvRows = []; shs.forEach(x => (x.movements || []).forEach(m => mvRows.push([x.id, aiTs(m.ts), m.type, m.amount, m.note || '', m.by || ''])));
+  add('cash_movements', 'Cash put into or taken out of the drawer during a shift.', [['shift_id', 'Join to shifts.'], ['time', 'When.'], ['type', 'in or out.'], ['amount', 'PHP.'], ['note', 'Reason.'], ['by', 'Staff.']], mvRows);
+
+  /* ---- staff ---- */
+  const hrs = e => e.outAt ? Math.min((e.outAt - e.inAt) / 3600000, 16) : null;
+  const tc = timeclock.filter(e => inR(e.inAt)).sort((a, b) => a.inAt - b.inAt);
+  add('time_clock', 'Staff clock-in and clock-out records. hours is capped at 16 for forgotten clock-outs.', [['entry_id', 'Unique id.'], ['staff_id', 'Join to staff.'], ['staff_name', 'Name.'], ['location', 'Branch.'], ['clock_in', 'Start.'], ['clock_out', 'End (blank if still clocked in).']].concat([['hours', 'Hours worked.']]).concat(personal ? [['hourly_rate', 'Pay per hour.'], ['pay', 'hours x hourly_rate.']] : []),
+    tc.map(e => { const h = hrs(e); return [e.id, e.staffId, e.name, e.location || '', aiTs(e.inAt), aiTs(e.outAt), h === null ? '' : round2(h)].concat(personal ? [e.rate || 0, h === null ? '' : round2(h * (e.rate || 0))] : []); }));
+  add('staff', 'Team members (PINs are never exported).', [['staff_id', 'Unique id.'], ['name', 'Name.'], ['role', 'manager, supervisor, cashier, barista, stock or bookkeeper.'], ['job_title', 'Optional title.'], ['active', 'false if deactivated.'], ['usual_shift', 'Usual shift.']].concat(personal ? [['hourly_rate', 'Pay per hour.']] : []),
+    staff.map(x => [x.id, x.name, x.role, x.title || '', x.active !== false, x.shift || ''].concat(personal ? [x.rate || 0] : [])));
+
+  /* ---- menu, add-ons, recipes ---- */
+  add('menu_items', 'Current menu.', [['item_id', 'Unique id.'], ['name', 'Item name.'], ['category', 'Category.'], ['group', 'Family/group the item belongs to (e.g. Lemonade), if any.'], ['flavor', 'Short flavor name inside a group.'], ['sold_out', 'true if marked sold out.'], ['tax_rate', 'Item-specific VAT rate, blank = default.'], ['barcode', 'Barcode.']],
+    menu.map(i => [i.id, i.name, i.category, i.family || '', i.flavor || '', !!i.soldOut, taxRateFor(i) == null ? '' : taxRateFor(i), i.barcode || '']));
+  const pr = []; menu.forEach(i => (i.prices || []).forEach(p => pr.push([i.id, p.label || '', p.price])));
+  add('menu_prices', 'Current selling price for each size of each item.', [['item_id', 'Join to menu_items.'], ['size', 'S, M, L or blank for single-price items.'], ['price', 'PHP.']], pr);
+  const rc = []; menu.forEach(i => (i.recipe || []).forEach(r => Object.keys(r.q || {}).forEach(sz => { const q = Number(r.q[sz]) || 0; if (q > 0) { const g = ingById(r.ing); rc.push([i.id, sz, r.ing, ingName(r.ing), q, ingUnit(r.ing), g ? g.cost : '', g ? round4(g.cost * q) : '']); } })));
+  add('recipes', 'Ingredients used per item and size. cost = qty x unit_cost.', [['item_id', 'Join to menu_items.'], ['size', 'Size label.'], ['ingredient_id', 'Join to ingredients.'], ['ingredient_name', 'Name.'], ['qty', 'Quantity used per item.'], ['unit', 'g, ml, pc...'], ['unit_cost', 'Cost per unit.'], ['cost', 'Cost of this ingredient per item.']], rc);
+  add('addons', 'Add-ons that can be chosen on an item.', [['addon_id', 'Unique id.'], ['name', 'Name.'], ['group', 'Group name.'], ['price', 'Extra price.'], ['categories', 'Menu categories it appears on.']],
+    mods.map(m => { const g = modGroups.find(x => x.id === m.group); return [m.id, m.name, g ? g.name : '', m.price, (m.cats || []).join(';')]; }));
+  const ar = []; mods.forEach(m => (m.recipe || []).forEach(r => { if ((Number(r.qty) || 0) > 0) ar.push([m.id, r.ing, ingName(r.ing), Number(r.qty), ingUnit(r.ing)]); }));
+  add('addon_recipes', 'Ingredients used by an add-on.', [['addon_id', 'Join to addons.'], ['ingredient_id', 'Join to ingredients.'], ['ingredient_name', 'Name.'], ['qty', 'Quantity per add-on.'], ['unit', 'Unit.']], ar);
+  const track = settings.trackStock !== false;
+  add('ingredients', 'Ingredient list. stock_now is only meaningful on the owner device where stock tracking is on.', [['ingredient_id', 'Unique id.'], ['name', 'Name.'], ['category', 'Category.'], ['unit', 'Unit.'], ['stock_now', 'Quantity in stock right now (blank if tracking is off).'], ['par_level', 'Reorder level.'], ['unit_cost', 'Cost per unit.'], ['active', 'false if retired.'], ['stock_value', 'stock_now x unit_cost.']],
+    ingredients.map(g => [g.id, g.name, g.category || '', g.unit, track ? g.stock : '', g.par, g.cost, g.active !== false, track ? round2(g.stock * g.cost) : '']));
+  add('stock_log', 'Ingredient stock changes made by people (counts, restocks, adjustments).', [['entry_id', 'Unique id.'], ['time', 'When.'], ['ingredient_id', 'Join to ingredients.'], ['ingredient_name', 'Name.'], ['unit', 'Unit.'], ['type', 'Kind of change.'], ['reason', 'Reason given.'], ['qty', 'Quantity involved.'], ['by', 'Staff.']],
+    stocklog.filter(e => inR(e.ts)).sort((a, b) => a.ts - b.ts).map(e => [e.id, aiTs(e.ts), e.ing, e.name || ingName(e.ing), e.unit || '', e.type || '', e.reason || '', e.qty, e.by || '']));
+
+  /* ---- customers and gift cards ---- */
+  add('customers', 'Customers and loyalty.' + (personal ? '' : ' Names, phones, emails and notes are left out.'), [['customer_code', 'Unique customer ID (matches orders.customer_code).']].concat(personal ? [['name', 'Name.'], ['phone', 'Phone.'], ['email', 'Email.']] : []).concat([['points', 'Loyalty points balance.'], ['visits', 'Number of visits.'], ['total_spent', 'Lifetime spend in PHP.'], ['last_visit', 'Last visit.'], ['created_at', 'When added.']]),
+    customers.map(c => [c.code || c.id].concat(personal ? [c.name, c.phone || '', c.email || ''] : []).concat([c.points || 0, c.visits || 0, round2(c.spent || 0), aiTs(c.lastVisit), aiTs(c.createdAt)])));
+  add('gift_cards', 'Gift cards.' + (personal ? '' : ' Codes are masked.'), [['card_code', personal ? 'Gift card code.' : 'Last 4 characters of the code.'], ['issued_at', 'When sold.'], ['issued_by', 'Staff.'], ['initial_value', 'Value when sold.'], ['balance', 'Balance now.'], ['active', 'false if deactivated.'], ['paid_by', 'How it was paid for.']].concat(personal ? [['holder', 'Name on the card.']] : []),
+    giftcards.map(g => [mask(g.code), aiTs(g.ts), g.by || '', g.initial, g.balance, g.active !== false, g.paidBy || ''].concat(personal ? [g.holder || ''] : [])));
+  const gh = []; giftcards.forEach(g => (g.history || []).forEach(h => { if (inR(h.ts)) gh.push([mask(g.code), aiTs(h.ts), h.type, h.amount, h.by || '', h.note || '']); }));
+  add('gift_card_history', 'Gift card issue, redeem and refund events.', [['card_code', 'Join to gift_cards.'], ['time', 'When.'], ['type', 'issue, redeem or refund.'], ['amount', 'PHP.'], ['by', 'Staff.'], ['note', 'Order number or note.']], gh);
+
+  /* ---- setup ---- */
+  add('discounts', 'Discounts available at checkout.', [['discount_id', 'Unique id.'], ['name', 'Name.'], ['type', 'percent or amount.'], ['value', 'Percent or PHP.'], ['active', 'false if turned off.']], discounts.map(d => [d.id, d.name, d.type, d.value, d.active !== false]));
+  const tz = (Intl.DateTimeFormat().resolvedOptions() || {}).timeZone || '';
+  const setRows = [['shop_name', settings.shopName], ['address', settings.address], ['currency', 'PHP'], ['timezone', tz], ['locations', settings.locations.join('; ')], ['this_device_location', settings.location], ['this_device_letter', settings.deviceCode || '(main device)'],
+    ['vat_enabled', !!settings.tax.enabled], ['vat_rate_percent', settings.tax.rate], ['vat_inclusive', !!settings.tax.inclusive], ['service_charge_percent', settings.serviceCharge || 0],
+    ['loyalty_enabled', !!settings.loyalty.enabled], ['loyalty_pesos_per_point', settings.loyalty.pesosPerPoint], ['loyalty_peso_value_per_point', settings.loyalty.pesoPerPoint],
+    ['payment_methods_on', Object.keys(settings.pm).filter(k => settings.pm[k]).join('; ')], ['order_types_on', Object.keys(settings.ot).filter(k => settings.ot[k]).join('; ')], ['ingredient_stock_tracking_on_this_device', track],
+    ['target_ingredient_cost_percent', settings.targets.cogs], ['target_min_margin_percent', settings.targets.lowMargin], ['target_prime_cost_percent', settings.targets.prime], ['target_prep_minutes', settings.targets.prep]];
+  add('business_settings', 'Shop settings that affect how numbers should be read.', [['setting', 'Name.'], ['value', 'Value.']], setRows);
+  const popups = settings.locations.filter(l => locCfg(l).popup).map(l => { const c = locCfg(l); return [l, true, c.start || '', c.end || '', c.notes || '', (c.hidden || []).length, Object.keys(c.prices || {}).length]; });
+  if (popups.length) add('popup_locations', 'Pop-up event locations. Pop-ups can hide items and use different prices than the main menu.', [['location', 'Name (matches orders.location).'], ['is_popup', 'true.'], ['start_date', 'First day.'], ['end_date', 'Last day.'], ['notes', 'Notes.'], ['hidden_items', 'Number of menu items hidden there.'], ['price_overrides', 'Number of items with a different price there.']], popups);
+  add('audit_log', 'Record of notable actions (discounts, voids, shifts, edits).' + (personal ? '' : ' Details that could identify customers or gift cards are left out.'), [['time', 'When.'], ['user', 'Staff who did it.'], ['action', 'What happened.'], ['detail', 'Details.']],
+    actlog.filter(a => inR(a.ts)).map(a => [aiTs(a.ts), a.by, a.action, personal || !/customer|gift card|backup/i.test(a.action) ? a.detail : '']));
+
+  /* ---- ready-made summaries (calculated by the app from the tables above) ---- */
+  const methods = []; live.forEach(o => orderPayments(o).forEach(p => { if (methods.indexOf(p.method) < 0) methods.push(p.method); }));
+  const days = {}; const dk = (d, l) => d + '|' + l;
+  ords.forEach(o => { const k = dk(o.date || dayKey(new Date(o.ts)), o.location), d = days[k] || (days[k] = { date: o.date || dayKey(new Date(o.ts)), loc: o.location, n: 0, items: 0, gross: 0, disc: 0, net: 0, cogs: 0, vn: 0, va: 0, exp: 0, pay: {} });
+    if (isVoid(o)) { d.vn++; d.va = round2(d.va + o.total); return; }
+    d.n++; d.items += sum(o.lines || [], l => l.qty); d.gross = round2(d.gross + (o.subtotal || 0)); d.disc = round2(d.disc + (o.discount || 0) + (o.loyaltyDiscount || 0)); d.net = round2(d.net + o.total); d.cogs = round2(d.cogs + (o.cogs || 0));
+    orderPayments(o).forEach(p => { d.pay[p.method] = round2((d.pay[p.method] || 0) + p.amount); }); });
+  expenses.filter(e => inR(e.ts)).forEach(e => { const k = dk(e.date, e.location), d = days[k] || (days[k] = { date: e.date, loc: e.location, n: 0, items: 0, gross: 0, disc: 0, net: 0, cogs: 0, vn: 0, va: 0, exp: 0, pay: {} }); d.exp = round2(d.exp + e.amount); });
+  add('daily_summary', 'CALCULATED by the app: one row per day and location. Excludes voided orders from sales (voids are shown separately).', [['date', 'Date.'], ['location', 'Branch.'], ['orders', 'Paid orders.'], ['items', 'Items sold.'], ['gross_sales', 'Sum of subtotals.'], ['discounts', 'Discounts given.'], ['net_sales', 'Sum of order totals.'], ['avg_order', 'net_sales / orders.'], ['ingredient_cost', 'From recipes.'], ['gross_profit', 'net_sales - ingredient_cost.'], ['voided_orders', 'Number voided.'], ['voided_amount', 'Value voided.'], ['expenses', 'Expenses logged that day.']].concat(methods.map(m => ['paid_' + aiSlug(m), 'Sales paid by ' + m + '.'])),
+    Object.keys(days).sort().map(k => { const d = days[k]; return [d.date, d.loc, d.n, d.items, d.gross, d.disc, d.net, d.n ? round2(d.net / d.n) : 0, d.cogs, round2(d.net - d.cogs), d.vn, d.va, d.exp].concat(methods.map(m => d.pay[m] || 0)); }));
+  const its = {}; live.forEach(o => (o.lines || []).forEach(l => { const k = l.name + '|' + (l.cat || '') + '|' + (l.label || ''), x = its[k] || (its[k] = { name: l.name, cat: l.cat || '', size: l.label || '', qty: 0, rev: 0, cogs: 0, orders: {} }); x.qty += l.qty; x.rev = round2(x.rev + l.price * l.qty); x.cogs = round2(x.cogs + (l.cogs || 0)); x.orders[o.id] = 1; }));
+  add('item_sales', 'CALCULATED by the app: sales per item and size for the period (voided orders excluded).', [['item_name', 'Item.'], ['category', 'Category.'], ['size', 'Size.'], ['qty', 'Units sold.'], ['revenue', 'PHP.'], ['ingredient_cost', 'From recipes.'], ['gross_profit', 'revenue - ingredient_cost.'], ['orders', 'Orders containing it.']],
+    Object.keys(its).map(k => its[k]).sort((a, b) => b.rev - a.rev).map(x => [x.name, x.cat, x.size, x.qty, x.rev, x.cogs, round2(x.rev - x.cogs), Object.keys(x.orders).length]));
+
+  /* ---- data quality notes ---- */
+  const devs = {}; ords.forEach(o => { const d = o.dev || '(main)'; devs[d] = (devs[d] || 0) + 1; });
+  const noRecipe = sum(live.filter(o => (o.lines || []).some(l => !(l.cogs > 0))), o => (o.lines || []).filter(l => !(l.cogs > 0)).length);
+  const newest = ords.length ? ords[ords.length - 1].ts : 0, oldest = ords.length ? ords[0].ts : 0;
+  const notes = [
+    'Orders in this file: ' + ords.length + ' (' + live.length + ' paid, ' + (ords.length - live.length) + ' voided). Oldest ' + (oldest ? aiTs(oldest) : 'n/a') + ', newest ' + (newest ? aiTs(newest) : 'n/a') + '.',
+    'Devices that took these orders: ' + (Object.keys(devs).map(k => k + ' (' + devs[k] + ')').join(', ') || 'none') + '. Sales from other devices appear here only after the owner merged their files.',
+    noRecipe ? noRecipe + ' order lines have no ingredient cost because their item has no recipe. Gross profit and ingredient cost % are overstated for those items.' : 'Every sold line has an ingredient cost.',
+    'Ingredient stock tracking on this device is ' + (track ? 'ON, so ingredients.stock_now is current.' : 'OFF, so stock_now is blank.') + ' Ingredient use can still be worked out from sales x recipes.',
+    'Open (unfinished) shifts: ' + shifts.filter(x => !x.closedAt).length + '. Parked unpaid orders not included: ' + parked.length + '.',
+    'Records older than the period, or archived/removed from this device earlier, are not included. Menu, prices, recipes, ingredients, customers and staff are current snapshots, not history.',
+    personal ? 'Personal details ARE included (customer names, phones, emails, gift card codes, staff pay rates).' : 'Personal details are NOT included (customer names, phones, emails, notes, gift card codes, staff pay rates). PINs are never exported.'
+  ];
+  const who = me ? me.name + ' (' + roleLabel(me.role) + ')' : '';
+  const head = '# CREMA POS DATA EXPORT FOR AI ANALYSIS\n' +
+    'Exported: ' + aiTs(Date.now()) + ' (' + tz + ') by ' + who + ' | App ' + APP_VERSION + ' | Device: ' + (settings.deviceCode || 'main') + '\n' +
+    'Business: ' + settings.shopName + (settings.address ? ', ' + settings.address : '') + ' | Currency: PHP (Philippine peso)\n' +
+    'Period of dated records: ' + (rg[0] ? aiTs(rg[0]).slice(0, 10) : 'beginning') + ' to ' + (isFinite(rg[1]) ? aiTs(Math.min(rg[1] - 1, Date.now())).slice(0, 10) : 'now') + ' (' + (AI_PERIODS.find(p => p[0] === period) || ['', period])[1] + ')\n\n' +
+    '## INSTRUCTIONS FOR THE AI (read first)\n' +
+    '1. This is raw data from the point-of-sale system of a small cafe and ice cream shop. The owner will ask you questions about it. Use only this data. If something is missing or unclear, say so instead of guessing.\n' +
+    '2. Each table is a CSV block that starts with "### TABLE <name>" and ends with "### END <name>". The first line inside is the header row. Read every block as its own CSV.\n' +
+    '3. Join tables on ids: order_id (orders, order_lines, order_line_addons, payments), item_id (menu_items, menu_prices, recipes, order_lines), ingredient_id (ingredients, recipes, addon_recipes, stock_log), shift_id (shifts, cash_movements, orders), customer_code (customers, orders).\n' +
+    '4. Sales = orders with status "paid". Exclude "voided" orders from sales, items sold and ingredient use. Net sales = orders.total. total = subtotal - discount - loyalty_discount + service_charge (+ tax if tax_inclusive is false). daily_summary and item_sales are ready-made totals you can use to check your own calculations.\n' +
+    '5. Ingredient cost is calculated by the app from recipes x unit cost at the time of sale. Items without a recipe show 0, so treat gross profit and ingredient cost % carefully (see DATA QUALITY).\n' +
+    '6. Dates and times are local shop time. Money is Philippine pesos (PHP).\n' +
+    '7. Show your working: say which tables and filters you used. Round money to 2 decimals. Finish with clear, practical recommendations the owner can act on.\n' +
+    '8. Good starting analyses: sales trend by day, week and weekday; busiest hours; best sellers, slow movers and margin by item, size and category; average order value and items per order; payment mix; discounts and voids by staff and reason (look for unusual patterns); prep speed; ingredient use versus stock and what to reorder; expenses versus sales and estimated profit; cash drawer differences by shift; staff hours and sales per labor hour; customer visits and loyalty.\n\n' +
+    '## DATA QUALITY\n' + notes.map(n => '- ' + n).join('\n') + '\n\n' +
+    '## TABLES IN THIS FILE\n' + T.map(t => '- ' + t.name + ' (' + t.rows.length + ' rows): ' + t.about).join('\n') + '\n\n' +
+    '## COLUMN MEANINGS\n' + T.map(t => t.name + ':\n' + t.cols.map(c => '  ' + c[0] + ' = ' + c[1]).join('\n')).join('\n') + '\n\n' +
+    '## DATA\n\n';
+  const body = T.map(t => '### TABLE ' + t.name + ' (' + t.rows.length + ' rows)\n' + t.cols.map(c => c[0]).join(',') + '\n' + t.rows.map(r => r.map(aiCell).join(',')).join('\n') + (t.rows.length ? '\n' : '') + '### END ' + t.name).join('\n\n') + '\n';
+  const text = head + body;
+  return { text: text, tables: T, orders: ords.length, lines: lineRows.length, bytes: new Blob([text]).size, tokens: Math.round(text.length / 4) };
+}
+function aiOpts() {
+  ui.ai = ui.ai || { period: '30d', personal: false };
+  const p = $('#ai-period'), c = $('#ai-personal');
+  if (p) ui.ai.period = p.value; if (c) ui.ai.personal = c.checked;
+  return ui.ai;
+}
+function aiRefresh() {
+  const o = aiOpts(), r = buildAIExport(o.period, o.personal), el = $('#ai-sum'); if (!el) return;
+  const kb = Math.round(r.bytes / 1024), big = r.bytes > 1500000;
+  el.innerHTML = esc(r.orders + ' orders, ' + r.lines + ' item lines, ' + r.tables.length + ' tables · about ' + (kb >= 1024 ? (kb / 1024).toFixed(1) + ' MB' : kb + ' KB') + ' (roughly ' + r.tokens.toLocaleString() + ' tokens)') +
+    (big ? '<br><b>This is large.</b> Some AI chats limit file size or length. Choose a shorter period if the upload fails.' : '');
+}
+function openAIExport() {
+  if (!can('export') && !can('settings')) return;
+  ui.ai = ui.ai || { period: '30d', personal: false };
+  openModal('<h2>Data for AI</h2>' +
+    '<p class="muted small" style="margin-bottom:10px">One text file with your raw sales, items, add-ons, recipes, ingredients, expenses, shifts, staff hours and more, with a built-in guide so any AI tool can read it. Every download is made fresh from the data on this device right now.</p>' +
+    '<label class="f"><span>Which period?</span><select id="ai-period">' + optHTML(AI_PERIODS, ui.ai.period) + '</select></label>' +
+    (isManager() ? '<label class="check"><input type="checkbox" id="ai-personal"' + (ui.ai.personal ? ' checked' : '') + '> Include personal details: customer names, phones and emails, staff pay rates, gift card codes</label>' : '') +
+    '<p class="muted small" id="ai-sum" style="margin:6px 0 10px"></p>' +
+    '<p class="muted small" style="margin-bottom:10px">Upload the file to ChatGPT, Claude or Gemini and ask, for example: “Which items should I push or drop?”, “When do I need more staff?”, “What should I reorder this week?”</p>' +
+    '<div class="actions"><button class="btn" data-act="close">Close</button><button class="btn" data-act="ai-copy">Copy text</button>' + (navigator.share ? '<button class="btn" data-act="ai-share">Share</button>' : '') + '<button class="btn primary" data-act="ai-go">Download</button></div>');
+  aiRefresh();
+}
+function aiFileName() { const d = new Date(); return 'crema-data-for-ai-' + dayKey(d) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + '.txt'; }
+function aiLog(o, how) { logAct('Data exported for AI', (AI_PERIODS.find(p => p[0] === o.period) || ['', o.period])[1] + (o.personal && isManager() ? ', with personal details' : '') + ' (' + how + ')'); }
+function aiDownload() { const o = aiOpts(), r = buildAIExport(o.period, o.personal); downloadFile(aiFileName(), r.text, 'text/plain'); aiLog(o, 'download'); toast('Downloaded. Upload it to your AI tool.'); }
+async function aiCopy() { const o = aiOpts(), r = buildAIExport(o.period, o.personal); const ok = await copyText(Promise.resolve(r.text)); aiLog(o, 'copy'); toast(ok ? 'Copied. Paste it into your AI chat.' : 'Could not copy. Use Download instead.'); }
+async function aiShare() {
+  const o = aiOpts(), r = buildAIExport(o.period, o.personal);
+  try { const f = new File([r.text], aiFileName(), { type: 'text/plain' }); if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: 'Crema data for AI' }); aiLog(o, 'share'); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+  aiDownload();
+}
+
+function openSyncPaste() {
+  openModal('<h2>Paste sync text</h2><p class="muted small" style="margin-bottom:8px">Paste the text a staff member sent you in a message. Extra words before or after it are fine.</p>' +
+    '<textarea id="sp-text" rows="6" style="width:100%" autocomplete="off" data-focus></textarea><p class="err" id="sp-err"></p>' +
+    '<div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="sp-go">Merge</button></div>');
+}
+async function syncPasteGo() {
+  const raw = $('#sp-text').value; if (!raw.trim()) { $('#sp-err').textContent = 'Paste the text first.'; return; }
+  const r = await parseSyncText(raw); if (r.err) { $('#sp-err').textContent = r.err; return; }
+  closeModal(); await mergeData(r.d);
 }
 
 /* =====================================================================
@@ -5488,7 +5871,7 @@ function renderSettings() {
   const qrRows = ['GCash', 'Maya'].map(m => '<div class="qrbox"><b>' + m + ' QR code</b>' + (S.qr[m] ? '<img class="qrimg" src="' + esc(S.qr[m]) + '" alt="' + m + ' QR">' : '<p class="muted small">Not set</p>') + '<div class="btnrow"><label class="btn small">' + (S.qr[m] ? 'Replace' : 'Upload') + '<input type="file" accept="image/*" data-qr="' + m + '" hidden></label>' + (S.qr[m] ? '<button class="btn small danger-o" data-act="qr-del" data-v="' + m + '">Remove</button>' : '') + '</div></div>').join('');
   const url = appURL(), isFile = !/^https?:/.test(url);
   const ck = (path, on, label) => '<label class="check"><input type="checkbox" data-setting="' + path + '"' + (on ? ' checked' : '') + '> ' + label + '</label>';
-  const jumps = [['Receipt', 'bx-receipt'], ['Tax and charges', 'bx-tax-and-charges'], ['Checkout options', 'bx-checkout-options'], ['Discounts', 'bx-discounts'], ['Expense categories', 'bx-expense-categories'], ['Loyalty', 'bx-loyalty-program'], ['Locations', 'bx-locations-and-pop-ups'], ['Shifts and security', 'bx-shifts-and-security'], ['Stock', 'bx-stock'], ['Targets', 'bx-targets'], ['Offline', 'bx-offline-use'], ['Share and devices', 'bx-share-and-devices'], ['Appearance', 'bx-appearance'], ['Backup', 'bx-backup']];
+  const jumps = [['Receipt', 'bx-receipt'], ['Tax and charges', 'bx-tax-and-charges'], ['Checkout options', 'bx-checkout-options'], ['Discounts', 'bx-discounts'], ['Expense categories', 'bx-expense-categories'], ['Loyalty', 'bx-loyalty-program'], ['Locations', 'bx-locations-and-pop-ups'], ['Shifts and security', 'bx-shifts-and-security'], ['Stock', 'bx-stock'], ['Targets', 'bx-targets'], ['Offline', 'bx-offline-use'], ['Share and devices', 'bx-share-and-devices'], ['Appearance', 'bx-appearance'], ['Data for AI', 'bx-data-for-ai'], ['Backup', 'bx-backup']];
   $('#view').innerHTML = '<div class="page"><div class="page-head"><h2>Settings</h2></div><div class="chips" style="margin-bottom:10px">' + jumps.map(j => '<button class="chip" data-act="jump" data-v="' + j[1] + '">' + j[0] + '</button>').join('') + '</div>' + '<p class="muted small" style="margin:-2px 0 10px">App version: ' + APP_VERSION + '</p>' +
     box('Receipt',
       '<label class="f"><span>Shop name</span><input data-setting="shopName" value="' + esc(S.shopName) + '"></label>' +
@@ -5516,8 +5899,8 @@ function renderSettings() {
       'Example: a customer earns 1 point for every ₱20 spent, and each point takes ₱0.50 off. Customers are saved by phone number at checkout.') +
     box('Payment QR codes', qrRows, 'Shown to the customer when the cashier picks GCash or Maya.') +
     box('Shifts and security', ck('requireShift', S.requireShift, 'Require an open shift before taking payments') + '<label class="f" style="margin-top:6px"><span>Lock the screen after this many idle minutes (0 = never)</span><input data-setting="idleLock" data-num="1" inputmode="numeric" value="' + esc(S.idleLock) + '"></label>', 'Locking returns to the name and PIN screen. The order in progress is kept. After 5 wrong PIN tries, the keypad waits 30 seconds.') +
-    box('Stock', ck('trackStock', S.trackStock, 'Lower ingredient stock automatically when something is sold') + ck('rush', S.rush, 'Rush mode: keep selling even when an ingredient runs out'),
-      'Needs recipes (Inventory → Recipes &amp; costs). When an ingredient is short, the cashier is asked first, unless rush mode is on. Those sales are flagged under Transactions → Sold items.') +
+    box('Stock', ck('trackStock', S.trackStock, 'Track ingredient stock on this device (turn this off on staff devices)') + ck('rush', S.rush, 'Rush mode: keep selling even when an ingredient runs out'),
+      'Use this on the owner’s device only. Staff devices (barista, cashier phones) can switch it off: they then record sales only, and have no Inventory tab or stock alerts. When the owner merges the sales files (Settings → Share and devices), the owner’s device works out the ingredients used from the sales and recipes, and lowers its own stock. Needs recipes (Inventory → Recipes &amp; costs). When an ingredient is short, the cashier is asked first, unless rush mode is on. Those sales are flagged under Transactions → Sold items.') +
     box('Targets',
       '<div class="grid2"><label class="f"><span>Ingredient cost target (% of sales)</span><input data-setting="targets.cogs" data-num="1" inputmode="decimal" value="' + esc(S.targets.cogs) + '"></label><label class="f"><span>Minimum margin per item (%)</span><input data-setting="targets.lowMargin" data-num="1" inputmode="decimal" value="' + esc(S.targets.lowMargin) + '"></label></div>' +
       '<div class="grid2"><label class="f"><span>Prime cost target (% of sales: ingredients plus labor)</span><input data-setting="targets.prime" data-num="1" inputmode="decimal" value="' + esc(S.targets.prime) + '"></label>' +
@@ -5539,10 +5922,11 @@ function renderSettings() {
       '<p class="muted small" style="margin-top:8px">Staff open this link on their phone or tablet, tap their name and enter their PIN. After the first visit, Android Chrome offers “Install app”, and iPhone or iPad Safari uses Share → Add to Home Screen.</p></div></div>' +
       '<label class="f" style="margin-top:12px"><span>This device’s letter (1–2 characters, for example A). Order numbers then look like #A-001, so devices never clash.</span><input data-setting="deviceCode" value="' + esc(S.deviceCode) + '" maxlength="2" autocomplete="off" placeholder="Optional"></label>' +
       '<b class="small" style="display:block;margin-top:14px">Move sales between devices</b><p class="muted small">Each device keeps its own data. At closing, download a sync file from a cashier’s device and merge it on the main device. For best results, set every device up from the same backup so menu and ingredient lists match.</p>' +
-      '<div class="btnrow"><select id="sync-range" style="width:auto">' + optHTML([['today', 'Today'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['all', 'Everything']], '7d') + '</select><button class="btn" data-act="sync-out">Download sync file</button><label class="btn">Merge a sync file<input type="file" id="sync-in" accept="application/json,.json" hidden></label></div>',
-      'Live sync between devices needs an online database. That can be added later using a free account.') +
+      '<div class="btnrow"><select id="sync-range" style="width:auto">' + optHTML([['today', 'Today'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['all', 'Everything']], '7d') + '</select><button class="btn" data-act="sync-out">Download sync file</button><label class="btn">Merge a sync file<input type="file" id="sync-in" hidden></label><button class="btn" data-act="sync-paste">Paste sync text</button></div>',
+      'Sync files are plain text (.txt), so any chat or email app can send them. Staff can also use Send data to owner → Copy as text, and you paste it here with Paste sync text. Live sync between devices needs an online database. That can be added later using a free account.') +
     box('Appearance', ck('keepAwake', S.keepAwake === true, 'Keep the screen awake while the app is open' + (navigator.wakeLock ? '' : ' (this browser does not support it)')) + ck('showPeso', S.showPeso === true, 'Show the ₱ sign on the order screen (amounts on payments, receipts and reports always show ₱)') + '<p class="muted small" style="margin:0 0 8px">Currency: Philippine peso (PHP).</p>' + ck('anim', S.anim !== false, 'Animations (turn off if the app feels slow or you prefer less motion)') + ck('haptic', S.haptic !== false, 'Vibrate slightly when tapping (Android phones and tablets)') + '<label class="f" style="margin-top:6px"><span>On-screen number pad for amounts</span><select data-setting="numpad"><option value="auto"' + (S.numpad == null ? ' selected' : '') + '>Automatic (on for touch screens)</option><option value="on"' + (S.numpad === true ? ' selected' : '') + '>Always on</option><option value="off"' + (S.numpad === false ? ' selected' : '') + '>Off (use the keyboard)</option></select></label>' + '<div class="btnrow" style="margin-top:8px"><button class="btn" data-act="theme">' + (S.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode') + '</button></div>') +
-    box('Backup', storageMeterHTML() + '<div class="btnrow"><button class="btn primary" data-act="backup">Download backup</button><label class="btn">Restore from backup<input type="file" id="restore" accept="application/json,.json" hidden></label><button class="btn danger-o" data-act="menu-reset">Restore original menu</button></div>' + archiveHTML(),
+    box('Data for AI', '<button class="btn primary" data-act="ai-export">Export data for AI</button>', 'Makes one text file of your raw data (sales, items, recipes, ingredients, expenses, shifts, staff hours) plus a built-in guide, so ChatGPT, Claude, Gemini or any other AI tool can analyze it. Each download is created fresh from the latest data on this device.') +
+    box('Backup', storageMeterHTML() + '<div class="btnrow"><button class="btn primary" data-act="backup">Download backup</button>' + (navigator.share ? '<button class="btn" data-act="backup-share">Share backup</button>' : '') + '<label class="btn">Restore from backup<input type="file" id="restore" hidden></label><button class="btn danger-o" data-act="menu-reset">Restore original menu</button></div>' + archiveHTML(),
       'Everything is saved in this browser on this device. Download a backup regularly, and before clearing browser data. Staff are managed in the Team tab, and the activity log is in the Audit log tab.') +
     '</div>';
   renderReceiptPreview();
@@ -5584,7 +5968,7 @@ async function archiveOld(months) {
   const o = orders.filter(x => x.ts < cutoff), e = expenses.filter(x => x.ts < cutoff), sh = shifts.filter(x => x.closedAt && x.openedAt < cutoff), tc = timeclock.filter(x => x.outAt && x.inAt < cutoff), sl = stocklog.filter(x => x.ts < cutoff);
   if (!o.length && !e.length && !sh.length) { toast('Nothing is older than ' + months + ' months'); return; }
   if (!(await confirmBox('Download ' + o.length + ' orders and ' + e.length + ' expenses older than ' + months + ' months to a file?', 'Download file', false))) return;
-  downloadFile('crema-archive-' + dayKey() + '.json', JSON.stringify({ app: 'crema-pos-sync', version: 1, exportedAt: new Date().toISOString(), orders: o, expenses: e, shifts: sh, timeclock: tc, stocklog: sl }), 'application/json');
+  downloadFile('crema-archive-' + dayKey() + '.txt', JSON.stringify({ app: 'crema-pos-sync', version: 1, exportedAt: new Date().toISOString(), orders: o, expenses: e, shifts: sh, timeclock: tc, stocklog: sl }), 'application/json');
   if (!(await confirmBox('Did the file download to your device? Only continue if it did. Remove these old records from this device now?', 'Yes, remove them', true))) return;
   const gone = arr => { const ids = {}; arr.forEach(x => { ids[x.id] = 1; }); return x => !ids[x.id]; };
   orders = orders.filter(gone(o)); expenses = expenses.filter(gone(e)); shifts = shifts.filter(gone(sh)); timeclock = timeclock.filter(gone(tc)); stocklog = stocklog.filter(gone(sl));
@@ -5709,6 +6093,29 @@ const handlers = {
   'opt-dec': el => optStep(el.dataset.id, -1),
   'opt-save': () => saveOptions(),
   'cart-clear': async () => { if (await confirmBox('Clear this order?', 'Clear', true)) { cart = newCart(); renderCart(); } },
+  park: () => {
+    if (!cart.lines.length) return;
+    if (parked.length >= 20) { toast('Too many parked orders. Resume or delete one first.'); return; }
+    const label = parkCurrent(); cart = newCart(); renderCart(); updateBadge();
+    toast('Parked “' + label + '”. Start the next order.');
+  },
+  'parked-open': () => openParked(),
+  'parked-resume': el => {
+    const i = parked.findIndex(p => p.id === el.dataset.id); if (i < 0) return;
+    const p = parked.splice(i, 1)[0], swapped = parkCurrent();
+    cart = Object.assign(newCart(), p.cart); saveParked(); logAct('Parked order resumed', p.label);
+    closeModal(); ui.cartOpen = true; renderCart(); updateBadge();
+    const c = $('#cart'); if (c) c.classList.add('open');
+    toast('Resumed “' + p.label + '”' + (swapped ? '. “' + swapped + '” is now parked.' : ''));
+  },
+  'parked-del': async el => {
+    const p = parked.find(x => x.id === el.dataset.id); if (!p) return;
+    const t = calcTotals(p.cart.lines, p.cart.type, 0);
+    if (!(await confirmBox('Delete the parked order “' + p.label + '” (' + peso(t.total) + ')? It has not been paid.', 'Delete', true))) return;
+    parked = parked.filter(x => x.id !== p.id); saveParked();
+    logAct('Parked order deleted', p.label + ', ' + peso(t.total) + ', ' + cartLinesSummary(p.cart));
+    renderCart(); updateBadge(); if (parked.length) openParked(); else closeModal();
+  },
   'toggle-cart': () => { ui.cartOpen = !ui.cartOpen; $('#cart').classList.toggle('open', ui.cartOpen); },
   charge: async () => {
     if (!cart.lines.length || charging) return;
@@ -5840,8 +6247,29 @@ const handlers = {
   'an-sort': el => { ui.an.sort = el.dataset.v; renderAnalytics(); },
   'an-hm': el => { ui.an.hm = el.dataset.v; renderAnalytics(); },
   'an-csv': () => exportAnalyticsCSV(),
+  'usage-csv': () => exportUsageCSV(),
   'an-items-csv': () => exportSoldItemsCSV(),
   'an-print': () => printAnalytics(),
+
+  /* new device after restoring a backup */
+  'dv-save': () => {
+    const v = ($('#dv-letter').value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!v) { $('#dv-err').textContent = 'Type a letter or number, for example B.'; return; }
+    settings.deviceCode = v.slice(0, 2); saveSettings(); logAct('Device letter set', settings.deviceCode); showLock();
+  },
+  'dv-skip': () => showLock(),
+
+  /* data for AI */
+  'ai-export': () => openAIExport(),
+  'ai-go': () => aiDownload(),
+  'ai-copy': () => aiCopy(),
+  'ai-share': () => aiShare(),
+
+  /* sharing backups and data */
+  'backup-share': () => shareBackup(),
+  'sd-copy': () => sendDataCopy(),
+  'sync-paste': () => openSyncPaste(),
+  'sp-go': () => syncPasteGo(),
 
   /* send data to the owner */
   'send-data': () => { closeModal(); openSendData(); },
@@ -6049,6 +6477,8 @@ document.addEventListener('change', function (e) {
   } else if (t.dataset.tx && t.dataset.tx !== 'q') {
     ui.tx[t.dataset.tx] = t.type === 'checkbox' ? t.checked : t.value;
     if (t.dataset.tx === 'period') renderSales(); else renderTxBody();
+  } else if (t.id === 'ai-period' || t.id === 'ai-personal') {
+    aiRefresh();
   } else if (t.id === 'sd-range') {
     const sm = $('#sd-sum'); if (sm) sm.textContent = sdSummary(t.value);
   } else if (t.id === 'st-role') {
@@ -6098,6 +6528,8 @@ document.addEventListener('change', function (e) {
   } else if (t.dataset.qr && t.files && t.files[0]) {
     const m = t.dataset.qr;
     fileToDataURL(t.files[0], 700, function (url) { settings.qr[m] = url; saveSettings(); logAct('QR uploaded', m); renderSettings(); });
+  } else if (t.id === 'restore-setup' && t.files && t.files[0]) {
+    importBackup(t.files[0], true); t.value = '';
   } else if (t.id === 'restore' && t.files && t.files[0]) {
     importBackup(t.files[0]); t.value = '';
   }
