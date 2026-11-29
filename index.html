@@ -741,6 +741,8 @@ body.dark .warn-box{background:#4A3416;color:#F0C98A}
 .actions.ai-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px}
 .actions.ai-actions .btn{min-width:0;min-height:52px}
 .actions.ai-actions .btn.primary{grid-column:1/-1}
+.aicosts summary{cursor:pointer;font-weight:600;padding:6px 0}
+.tbl.s2 .tr{grid-template-columns:1fr auto}
 </style>
 </head>
 <body>
@@ -2711,7 +2713,7 @@ function normalizeSettings() {
   settings.alerts = Object.assign({ lowStock: true, voidReq: true, pinReq: true, shiftDiff: true }, settings.alerts || {});
   settings.targets = Object.assign({ cogs: 30, lowMargin: 40, prime: 60, prep: 5 }, settings.targets || {});
   settings.taxRates = settings.taxRates || []; settings.extraCats = settings.extraCats || []; settings.catOrder = settings.catOrder || [];
-  settings.locCfg = settings.locCfg || {}; settings.counters = settings.counters || {}; settings.expCats = settings.expCats || []; settings.deviceNames = settings.deviceNames || {}; settings.exportCats = settings.exportCats || {};
+  settings.locCfg = settings.locCfg || {}; settings.counters = settings.counters || {}; settings.expCats = settings.expCats || []; settings.deviceNames = settings.deviceNames || {}; settings.exportCats = settings.exportCats || {}; settings.costMap = settings.costMap || {};
   if (!Array.isArray(settings.locations) || !settings.locations.length) settings.locations = ['Main Café'];
   if (settings.locations.indexOf(settings.location) < 0) settings.location = settings.locations[0];
 }
@@ -2741,7 +2743,7 @@ if (!loadedSettings.v || loadedSettings.v < 6) {
 }
 
 let me = null;                                       /* the person signed in */
-const APP_VERSION = 'v25 · 29 Nov 2026';
+const APP_VERSION = 'v26 · 29 Nov 2026';
 let installEvt = null, wakeLock = null, wakePending = false;   /* phone install prompt and screen-awake state */
 const isManager = () => !!me && me.role === 'manager';
 /* Roles: what each kind of staff member can do */
@@ -5698,6 +5700,53 @@ function posExportRows(ords) {
 }
 function aiSlug(m) { return String(m).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''); }
 
+
+/* ---------- Period costs (the owner's cost form): purchases, opening and closing stock, staff, rent, utilities, other ---------- */
+const COST_LINES = ['Purchases for resale', 'Staff cost', 'Rent', 'Utilities', 'Other operating costs'];
+function costLineFor(cat) {
+  const m = (settings.costMap || {})[cat]; if (m && COST_LINES.indexOf(m) >= 0) return m;
+  const c = String(cat || '').toLowerCase();
+  if (/ingredient|packag|purchase|inventory|stock for resale/.test(c)) return COST_LINES[0];
+  if (/salar|wage|payroll|staff|labor|labour|sss|philhealth|pag-?ibig|13th/.test(c)) return COST_LINES[1];
+  if (/rent|lease/.test(c)) return COST_LINES[2];
+  if (/utilit|electric|water|internet|lpg|power/.test(c)) return COST_LINES[3];
+  return COST_LINES[4];
+}
+function buildCosts(rg) {
+  const now = Date.now(), inR = ts => ts >= rg[0] && ts < rg[1], track = settings.trackStock !== false, php = n => '₱' + n.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const exp = {}, by = {}; COST_LINES.forEach(l => { exp[l] = 0; by[l] = {}; });
+  expenses.filter(e => inR(e.ts)).forEach(e => { const l = costLineFor(e.category); exp[l] = round2(exp[l] + e.amount); by[l][e.category] = round2((by[l][e.category] || 0) + e.amount); });
+  const det = l => Object.keys(by[l]).map(c => c + ' ' + php(by[l][c])).join('; ');
+  const restock = round2(sum(stocklog.filter(e => e.type === 'restock' && inR(e.ts)), e => e.cost || 0));
+  const rows = [];
+  /* purchases */
+  if (exp[COST_LINES[0]] > 0) rows.push([COST_LINES[0], exp[COST_LINES[0]], 'Expenses', det(COST_LINES[0]) + (restock ? '. Inventory restocks with a price logged: ' + php(restock) + ' (not added, to avoid counting twice)' : '')]);
+  else if (restock > 0) rows.push([COST_LINES[0], restock, 'Inventory restocks', 'No purchase expenses were logged, so the price paid on logged restocks is used']);
+  else rows.push([COST_LINES[0], 0, 'Nothing logged', 'No purchase expenses or restocks with a price in this period']);
+  /* stock value at the start and end of the period, worked back from today's stock and the recorded movements */
+  const ev = {}; const addEv = (id, ts, d) => { (ev[id] = ev[id] || []).push([ts, d]); };
+  orders.forEach(o => { if (o.usage && o.deducted) Object.keys(o.usage).forEach(id => addEv(id, o.ts, -o.usage[id])); if (o.usage && o.stockReturned && o.voidTs) Object.keys(o.usage).forEach(id => addEv(id, o.voidTs, o.usage[id])); });
+  stocklog.forEach(e => { if (e.type === 'restock') addEv(e.ing, e.ts, e.qty || 0); else if (e.type === 'adjust') addEv(e.ing, e.ts, e.qty || 0); });
+  const valueAt = t => sum(ingredients, g => { if (t >= now) return Math.max(g.stock, 0) * g.cost; const after = sum(ev[g.id] || [], x => x[0] > t ? x[1] : 0); return Math.max(g.stock - after, 0) * g.cost; });
+  const open = track ? round2(valueAt(rg[0])) : '', close = track ? round2(valueAt(rg[1])) : '';
+  const stockNote = track ? 'Estimate: worked back from the current stock using sales, restocks and counts, valued at current ingredient costs' : 'Not available: ingredient stock tracking is off on this device';
+  rows.push([ 'Opening stock value', open, track ? 'Estimate' : 'Not available', stockNote ]);
+  rows.push([ 'Closing stock value', close, track ? 'Estimate' : 'Not available', stockNote ]);
+  /* staff cost */
+  const pay = sum(timeclock.filter(e => inR(e.inAt) && e.outAt), e => { const st = staff.find(x => x.id === e.staffId); return st && st.role === 'manager' ? 0 : Math.min((e.outAt - e.inAt) / 3600000, 16) * (e.rate || 0); });
+  const payR = round2(pay);
+  if (exp[COST_LINES[1]] > 0) rows.push([COST_LINES[1], exp[COST_LINES[1]], 'Expenses', det(COST_LINES[1]) + (payR ? '. Time clock hours x pay rates (managers left out) would be ' + php(payR) : '')]);
+  else if (payR > 0) rows.push([COST_LINES[1], payR, 'Time clock estimate', 'Hours worked x hourly pay rate, managers left out (the form excludes the owner\'s own pay). Does not include employer SSS/PhilHealth/Pag-IBIG or 13th-month, which only appear if logged as an expense']);
+  else rows.push([COST_LINES[1], 0, 'Nothing logged', 'No salary expenses or time clock pay in this period']);
+  [COST_LINES[2], COST_LINES[3], COST_LINES[4]].forEach(l => rows.push([l, exp[l], exp[l] ? 'Expenses' : 'Nothing logged', det(l) || 'No expenses in these categories in this period']));
+  /* extra: actual versus recipe cost of goods */
+  const live = orders.filter(o => inR(o.ts) && !isVoid(o)), recipe = round2(sum(live, o => o.cogs || 0));
+  const lines = sum(live, o => (o.lines || []).length), withCost = sum(live, o => (o.lines || []).filter(l => l.cogs > 0).length), cover = lines ? Math.round(100 * withCost / lines) : 0;
+  rows.push(['Recipe ingredient cost (from sales)', recipe, 'Calculated', 'Sales x recipes. Recipes cover ' + cover + '% of item lines sold; items without a recipe count as 0']);
+  if (track) { const actual = round2(open + rows[0][1] - close); rows.push(['Actual cost of goods (opening + purchases - closing)', actual, 'Calculated', 'Compare with the recipe cost. A big positive gap can mean waste, spills, free drinks or unlogged stock; a negative gap usually means missing purchases or incomplete recipes']); rows.push(['Gap (actual minus recipe cost)', round2(actual - recipe), 'Calculated', 'Only meaningful if recipes cover most sales and stock counts are kept up to date']); }
+  return rows;
+}
+
 function buildAIExport(period, personal) {
   personal = !!personal && isManager();
   const rg = aiRange(period), inR = ts => ts >= rg[0] && ts < rg[1], DAYN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -5751,6 +5800,9 @@ function buildAIExport(period, personal) {
     shs.map(x => { const n = shiftNumbers(x); return [x.id, x.location, aiTs(x.openedAt), x.openedBy || '', aiTs(x.closedAt), x.closedBy || '', x.openingCash, x.closedAt ? x.counted : '', x.closedAt ? x.expected : '', x.closedAt ? x.diff : '', n.orders, n.sales, x.note || '']; }));
   const mvRows = []; shs.forEach(x => (x.movements || []).forEach(m => mvRows.push([x.id, aiTs(m.ts), m.type, m.amount, m.note || '', m.by || ''])));
   add('cash_movements', 'Cash put into or taken out of the drawer during a shift.', [['shift_id', 'Join to shifts.'], ['time', 'When.'], ['type', 'in or out.'], ['amount', 'PHP.'], ['note', 'Reason.'], ['by', 'Staff.']], mvRows);
+
+  const costRows = buildCosts(rg), pStart = rg[0] ? aiTs(rg[0]).slice(0, 10) : '', pEnd = isFinite(rg[1]) ? aiTs(Math.min(rg[1] - 1, Date.now())).slice(0, 10) : '';
+  add('period_costs', 'Cost totals for the period in the layout of the owner\'s cost form (purchases, opening and closing stock, staff, rent, utilities, other), plus actual-versus-recipe cost of goods. Amounts in PHP. Stock values and the time-clock staff figure are estimates (see source).', [['cost_line', 'Name of the cost line.'], ['amount_php', 'Amount in PHP (blank = not available).'], ['period_start', 'First day of the period.'], ['period_end', 'Last day of the period.'], ['source', 'Where the number comes from.'], ['details', 'How it was worked out.']], costRows.map(r => [r[0], r[1], pStart, pEnd, r[2], r[3]]));
 
   /* ---- staff ---- */
   const hrs = e => e.outAt ? Math.min((e.outAt - e.inAt) / 3600000, 16) : null;
@@ -5836,7 +5888,7 @@ function buildAIExport(period, personal) {
     '## INSTRUCTIONS FOR THE AI (read first)\n' +
     '1. This is raw data from the point-of-sale system of a small cafe and ice cream shop. The owner will ask you questions about it. Use only this data. If something is missing or unclear, say so instead of guessing.\n' +
     '2. Each table is a CSV block that starts with "### TABLE <name>" and ends with "### END <name>". The first line inside is the header row. Read every block as its own CSV.\n' +
-    '3. Join tables on ids: order_id (orders, order_lines, order_line_addons, payments), item_id (menu_items, menu_prices, recipes, order_lines), ingredient_id (ingredients, recipes, addon_recipes, stock_log), shift_id (shifts, cash_movements, orders), customer_code (customers, orders). pos_export repeats the order and item details in one flat table in the owner\'s import layout (see its column meanings); orders, order_lines and the other tables hold the full detail.\n' +
+    '3. Join tables on ids: order_id (orders, order_lines, order_line_addons, payments), item_id (menu_items, menu_prices, recipes, order_lines), ingredient_id (ingredients, recipes, addon_recipes, stock_log), shift_id (shifts, cash_movements, orders), customer_code (customers, orders). pos_export repeats the order and item details in one flat table in the owner\'s import layout (see its column meanings), and period_costs gives the cost totals for the period; orders, order_lines and the other tables hold the full detail.\n' +
     '4. Sales = orders with status "paid". Exclude "voided" orders from sales, items sold and ingredient use. Net sales = orders.total. total = subtotal - discount - loyalty_discount + service_charge (+ tax if tax_inclusive is false). daily_summary and item_sales are ready-made totals you can use to check your own calculations.\n' +
     '5. Ingredient cost is calculated by the app from recipes x unit cost at the time of sale. Items without a recipe show 0, so treat gross profit and ingredient cost % carefully (see DATA QUALITY).\n' +
     '6. Dates and times are local shop time. Money is Philippine pesos (PHP).\n' +
@@ -5858,6 +5910,7 @@ function aiOpts() {
 }
 function aiRefresh() {
   const o = aiOpts(), r = buildAIExport(o.period, o.personal), el = $('#ai-sum'); if (!el) return;
+  const cb = $('#ai-costs'); if (cb) { const cr = buildCosts(aiRange(o.period)); cb.innerHTML = '<div class="tbl s2">' + cr.map(x => '<div class="tr"><span>' + esc(x[0]) + '</span><b>' + (x[1] === '' ? 'n/a' : peso(x[1])) + '</b></div>').join('') + '</div><p class="muted small">Also saved in the file as the period_costs table. Stock values are estimates.</p>'; }
   const kb = Math.round(r.bytes / 1024), big = r.bytes > 1500000;
   el.innerHTML = esc(r.orders + ' orders, ' + r.lines + ' item lines, ' + r.tables.length + ' tables · about ' + (kb >= 1024 ? (kb / 1024).toFixed(1) + ' MB' : kb + ' KB') + ' (roughly ' + r.tokens.toLocaleString() + ' tokens)') +
     (big ? '<br><b>This is large.</b> Some AI chats limit file size or length. Choose a shorter period if the upload fails.' : '');
@@ -5871,6 +5924,7 @@ function openAIExport() {
     (isManager() ? '<label class="check"><input type="checkbox" id="ai-personal"' + (ui.ai.personal ? ' checked' : '') + '> Include personal details: customer names, phones and emails, staff pay rates, gift card codes</label>' : '') +
     '<p class="muted small" id="ai-sum" style="margin:6px 0 8px"></p>' +
     '<div class="btnrow" style="margin-bottom:10px"><button class="btn small" data-act="ai-csv">Download as CSV (POS export format)</button></div>' +
+    '<details class="aicosts" style="margin-bottom:10px"><summary>Costs for this period</summary><div id="ai-costs"></div></details>' +
     '<p class="muted small" style="margin-bottom:10px">Upload the file to ChatGPT, Claude or Gemini and ask, for example: “Which items should I push or drop?”, “When do I need more staff?”, “What should I reorder this week?”</p>' +
     '<div class="actions ai-actions"><button class="btn primary big" data-act="ai-go">Download</button><button class="btn" data-act="ai-copy">Copy text</button>' + (navigator.share ? '<button class="btn" data-act="ai-share">Share</button>' : '') + '<button class="btn" data-act="close">Close</button></div>');
   aiRefresh();
@@ -5985,7 +6039,9 @@ function renderSettings() {
         devs.map(d => '<label class="f"><span>' + (d ? 'Device ' + esc(d) : 'Main device (no letter)') + '</span><input data-xdev="' + esc(d || 'main') + '" value="' + esc((S.deviceNames || {})[d || 'main'] || '') + '" placeholder="' + esc(deviceNameFor(d)) + '" autocomplete="off"></label>').join('') +
         '<b class="small" style="display:block;margin-top:8px">Categories</b><p class="muted small" style="margin-bottom:6px">Exports use four groups. Choose the group for each of your menu categories.</p>' +
         cats.map(c => '<label class="f"><span>' + esc(c) + '</span><select data-xcat="' + esc(c) + '">' + optHTML(EXPORT_GROUPS.map(g => [g, g]), exportGroupFor(c)) + '</select></label>').join('');
-    })(), 'Used by the POS export format (Data for AI → Download as CSV, and the pos_export table).') +
+    })() + '<b class="small" style="display:block;margin-top:8px">Expense categories → cost lines</b><p class="muted small" style="margin-bottom:6px">Which line of the cost form each expense category counts toward.</p>' +
+      expCats().map(c => '<label class="f"><span>' + esc(c) + '</span><select data-xcost="' + esc(c) + '">' + optHTML(COST_LINES.map(g => [g, g]), costLineFor(c)) + '</select></label>').join(''),
+      'Used by the POS export format (Data for AI → Download as CSV, and the pos_export table) and by the period costs.') +
     box('Backup', storageMeterHTML() + '<div class="btnrow"><button class="btn primary" data-act="backup">Download backup</button>' + (navigator.share ? '<button class="btn" data-act="backup-share">Share backup</button>' : '') + '<label class="btn">Restore from backup<input type="file" id="restore" hidden></label><button class="btn danger-o" data-act="menu-reset">Restore original menu</button></div>' + archiveHTML(),
       'Everything is saved in this browser on this device. Download a backup regularly, and before clearing browser data. Staff are managed in the Team tab, and the activity log is in the Audit log tab.') +
     '</div>';
@@ -6540,6 +6596,8 @@ document.addEventListener('change', function (e) {
     if (t.dataset.tx === 'period') renderSales(); else renderTxBody();
   } else if (t.dataset.xdev !== undefined) {
     settings.deviceNames = settings.deviceNames || {}; settings.deviceNames[t.dataset.xdev] = t.value.trim(); saveSettings();
+  } else if (t.dataset.xcost !== undefined) {
+    settings.costMap = settings.costMap || {}; settings.costMap[t.dataset.xcost] = t.value; saveSettings(); if ($('#ai-costs')) aiRefresh();
   } else if (t.dataset.xcat !== undefined) {
     settings.exportCats = settings.exportCats || {}; settings.exportCats[t.dataset.xcat] = t.value; saveSettings();
   } else if (t.id === 'ai-period' || t.id === 'ai-personal') {
