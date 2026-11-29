@@ -734,6 +734,13 @@ body{-webkit-tap-highlight-color:transparent}
 .parked-btn{width:100%;justify-content:center;gap:8px;margin-top:8px;min-height:48px}
 .warn-box{background:#FFF1D6;color:#6B4A00;padding:10px 12px;border-radius:12px;font-size:14px}
 body.dark .warn-box{background:#4A3416;color:#F0C98A}
+
+/* v25: button rows never run off the edge of a window */
+.actions{flex-wrap:wrap}
+.actions .btn{white-space:nowrap}
+.actions.ai-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px}
+.actions.ai-actions .btn{min-width:0;min-height:52px}
+.actions.ai-actions .btn.primary{grid-column:1/-1}
 </style>
 </head>
 <body>
@@ -2704,7 +2711,7 @@ function normalizeSettings() {
   settings.alerts = Object.assign({ lowStock: true, voidReq: true, pinReq: true, shiftDiff: true }, settings.alerts || {});
   settings.targets = Object.assign({ cogs: 30, lowMargin: 40, prime: 60, prep: 5 }, settings.targets || {});
   settings.taxRates = settings.taxRates || []; settings.extraCats = settings.extraCats || []; settings.catOrder = settings.catOrder || [];
-  settings.locCfg = settings.locCfg || {}; settings.counters = settings.counters || {}; settings.expCats = settings.expCats || [];
+  settings.locCfg = settings.locCfg || {}; settings.counters = settings.counters || {}; settings.expCats = settings.expCats || []; settings.deviceNames = settings.deviceNames || {}; settings.exportCats = settings.exportCats || {};
   if (!Array.isArray(settings.locations) || !settings.locations.length) settings.locations = ['Main Café'];
   if (settings.locations.indexOf(settings.location) < 0) settings.location = settings.locations[0];
 }
@@ -2734,7 +2741,7 @@ if (!loadedSettings.v || loadedSettings.v < 6) {
 }
 
 let me = null;                                       /* the person signed in */
-const APP_VERSION = 'v23 · 29 Nov 2026';
+const APP_VERSION = 'v25 · 29 Nov 2026';
 let installEvt = null, wakeLock = null, wakePending = false;   /* phone install prompt and screen-awake state */
 const isManager = () => !!me && me.role === 'manager';
 /* Roles: what each kind of staff member can do */
@@ -5655,25 +5662,36 @@ function aiCell(v) {
   const t = String(v).replace(/\r?\n/g, ' ');
   return /[",]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
 }
-/* Flat "POS export" format (the owner's template): one row per item line, order details repeated on each row */
+/* Flat "POS export" format (the owner's import layout): one row per item sold, order details repeated on each row */
 const POS_COLS = ['order_id', 'datetime', 'device', 'cashier', 'channel', 'item', 'category', 'qty', 'unit_price', 'discount', 'line_total', 'payment', 'status'];
+const EXPORT_GROUPS = ['Coffee', 'Other drinks', 'Food', 'Ice cream'];
+function exportGroupFor(cat) {
+  const m = (settings.exportCats || {})[cat]; if (m && EXPORT_GROUPS.indexOf(m) >= 0) return m;
+  const c = String(cat || '').toLowerCase();
+  if (/ice ?cream|gelato|sundae|cone|sorbet/.test(c)) return 'Ice cream';
+  if (/coffee|espresso|latte|cappuccino|macchiato|americano/.test(c)) return 'Coffee';
+  if (/food|snack|pastr|bread|cake|sandwich|meal|pasta|rice|fries|waffle|dessert|burger|pizza|breakfast|bakery|cookie/.test(c)) return 'Food';
+  return 'Other drinks';
+}
+function deviceNameFor(dev) { const n = (settings.deviceNames || {})[dev || 'main']; return (n && String(n).trim()) || (dev ? 'Device ' + dev : 'Main device'); }
 const POS_DESC = {
-  order_id: 'Order id (same as orders.order_id; the receipt number is orders.order_no).', datetime: 'Local date and time the order was paid, YYYY-MM-DD HH:MM:SS.', device: 'Device letter that took the order, or main.',
-  cashier: 'Staff member who took the order.', channel: 'Dine-in, Takeout or Delivery.', item: 'Item name with size in brackets, e.g. Latte (M). Add-ons are already inside unit_price (details in order_line_addons).',
-  category: 'Menu category.', qty: 'Quantity.', unit_price: 'Price per unit including add-ons, PHP.',
-  discount: 'This line\'s share of the order discount and loyalty redemption (the app discounts a whole order, so it is spread across the lines by value; the shares add up to the order discount).',
-  line_total: 'qty x unit_price minus discount, PHP. Service charge and VAT are not included (see orders). Adding line_total over the rows of an order gives subtotal minus discounts.',
-  payment: 'Payment method(s) for the whole order, e.g. Cash or Cash + GCash.', status: 'paid or voided. Voided rows are NOT sales.'
+  order_id: 'Unique id of the order, also unique across devices (same as orders.order_id; the receipt number is orders.order_no).', datetime: 'Local date and time the order was paid, YYYY-MM-DD HH:MM.', device: 'Name of the device or counter that took the order (names are set in Settings → Export names).',
+  cashier: 'Staff member who took the order.', channel: 'dine-in, takeout or delivery.', item: 'Item name as on the menu, without the size (the size is in order_lines.size; add-ons are inside unit_price, see order_line_addons).',
+  category: 'One of four groups: Coffee, Other drinks, Food, Ice cream (your menu categories are grouped under Settings → Export names).', qty: 'Number of units on the line.', unit_price: 'Price per unit in PHP, plain number, including add-ons.',
+  discount: 'Peso discount on the line, 0 if none. The app discounts a whole order, so the order discount and any loyalty redemption are spread across its lines by value; the shares add up to the order discount.',
+  line_total: 'qty x unit_price BEFORE the discount. Net amount of the line = line_total - discount. Service charge and VAT are not included (see orders).',
+  payment: 'cash, gcash, maya, card (or gift card). For orders paid with several methods this is the method with the largest amount; see the payments table for the full split.', status: 'paid or void. Voided rows are NOT sales. (The app has no separate refund status.)'
 };
 function posExportRows(ords) {
   const rows = [];
+  const payOf = o => { const ps = orderPayments(o); if (!ps.length) return String(o.method || '').toLowerCase(); let best = ps[0]; ps.forEach(p => { if (p.amount > best.amount) best = p; }); return String(best.method).toLowerCase(); };
   ords.forEach(o => {
     const ls = o.lines || [], gross = sum(ls, l => l.price * l.qty), disc = round2((o.discount || 0) + (o.loyaltyDiscount || 0));
     let left = disc;
     ls.forEach((l, i) => {
       const g = round2(l.price * l.qty), d = i === ls.length - 1 ? left : (gross > 0 ? round2(disc * g / gross) : 0);
       left = round2(left - d);
-      rows.push([o.id, aiTs(o.ts), o.dev || 'main', o.cashier || '', o.type, l.name + (l.label ? ' (' + l.label + ')' : ''), l.cat || '', l.qty, l.price, d, round2(g - d), o.method || '', o.status || 'paid']);
+      rows.push([o.id, aiTs(o.ts).slice(0, 16), deviceNameFor(o.dev), o.cashier || '', String(o.type || '').toLowerCase(), l.name, exportGroupFor(l.cat), l.qty, l.price, d, g, payOf(o), isVoid(o) ? 'void' : 'paid']);
     });
   });
   return rows;
@@ -5694,7 +5712,7 @@ function buildAIExport(period, personal) {
   /* ---- sales ---- */
   add('pos_export', 'FLAT VIEW in the owner\'s standard POS export format: one row per item line with the order details repeated on each row. Same data as orders + order_lines + payments, handy for quick analysis.', POS_COLS.map(c => [c, POS_DESC[c]]), posExportRows(ords));
   add('orders', 'One row per order (the main sales table).', [
-    ['order_id', 'Unique id. Join to order_lines, order_line_addons and payments.'], ['order_no', 'Receipt number, e.g. #A-014 (device letter, then running number for the day).'], ['device', 'Device letter that took the order (blank = main device).'],
+    ['order_id', 'Unique id. Join to order_lines, order_line_addons and payments.'], ['order_no', 'Receipt number, e.g. #A-014 (device letter, then running number for the day).'], ['device', 'Device letter that took the order (blank = main device).'], ['device_name', 'Name of that device (Settings → Export names).'],
     ['date', 'Local date YYYY-MM-DD.'], ['time', 'Local time HH:MM:SS.'], ['weekday', 'Mon to Sun.'], ['hour', 'Hour of day 0-23.'], ['location', 'Branch or pop-up where it was sold.'], ['order_type', 'Dine-in, Takeout or Delivery.'],
     ['table_or_name', 'Table number or label typed by the cashier.'], ['status', 'paid or voided. Voided orders are NOT sales.'], ['void_reason', 'Reason for the void.'], ['voided_by', 'Manager who approved the void.'], ['voided_at', 'When it was voided.'],
     ['cashier', 'Staff member who took the order.'], ['shift_id', 'Join to shifts.'], ['customer_code', 'Customer ID if one was attached (join to customers).'],
@@ -5704,7 +5722,7 @@ function buildAIExport(period, personal) {
     ['ingredient_cost', 'Ingredient cost calculated from recipes (0 if items have no recipe).'], ['gross_profit', 'total minus ingredient_cost.'], ['prep_seconds', 'Seconds from payment to marked ready (blank if never marked).'],
     ['pickup_wait_seconds', 'Seconds from ready to done (blank if not recorded).'], ['rush_sale', 'true if sold while an ingredient was out of stock.']
   ], ords.map(o => { const d = new Date(o.ts), items = sum(o.lines || [], l => l.qty); return [
-    o.id, orderNo(o), o.dev || '', o.date || dayKey(d), pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()), DAYN[d.getDay()], d.getHours(), o.location, o.type, keepRef(o.ref), o.status || 'paid',
+    o.id, orderNo(o), o.dev || '', deviceNameFor(o.dev), o.date || dayKey(d), pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()), DAYN[d.getDay()], d.getHours(), o.location, o.type, keepRef(o.ref), o.status || 'paid',
     isVoid(o) ? (o.voidReason || '') : '', isVoid(o) ? (o.voidBy || '') : '', isVoid(o) ? aiTs(o.voidTs) : '', o.cashier || '', o.shiftId || '', o.customerCode || '',
     o.subtotal, o.discount || 0, o.discountName || '', o.discountBy || '', o.loyaltyDiscount || 0, o.pointsRedeemed || 0, o.pointsEarned || 0, o.service || 0, o.tax || 0, !!o.taxInclusive, o.total, o.method || '', items,
     o.cogs || 0, round2((o.total || 0) - (o.cogs || 0)), o.readyAt ? Math.round((o.readyAt - o.ts) / 1000) : '', o.doneAt && o.readyAt ? Math.round((o.doneAt - o.readyAt) / 1000) : '', !!o.rush]; }));
@@ -5775,6 +5793,8 @@ function buildAIExport(period, personal) {
     ['loyalty_enabled', !!settings.loyalty.enabled], ['loyalty_pesos_per_point', settings.loyalty.pesosPerPoint], ['loyalty_peso_value_per_point', settings.loyalty.pesoPerPoint],
     ['payment_methods_on', Object.keys(settings.pm).filter(k => settings.pm[k]).join('; ')], ['order_types_on', Object.keys(settings.ot).filter(k => settings.ot[k]).join('; ')], ['ingredient_stock_tracking_on_this_device', track],
     ['target_ingredient_cost_percent', settings.targets.cogs], ['target_min_margin_percent', settings.targets.lowMargin], ['target_prime_cost_percent', settings.targets.prime], ['target_prep_minutes', settings.targets.prep]];
+  const devCount = {}; ords.forEach(o => { devCount[o.dev || ''] = (devCount[o.dev || ''] || 0) + 1; });
+  add('devices', 'Devices or counters that took orders in this period.', [['device_name', 'Name used in pos_export.device.'], ['device_letter', 'Letter in receipt numbers (blank = main device).'], ['orders', 'Orders taken in this period (paid and voided).']], Object.keys(devCount).map(k => [deviceNameFor(k), k, devCount[k]]));
   add('business_settings', 'Shop settings that affect how numbers should be read.', [['setting', 'Name.'], ['value', 'Value.']], setRows);
   const popups = settings.locations.filter(l => locCfg(l).popup).map(l => { const c = locCfg(l); return [l, true, c.start || '', c.end || '', c.notes || '', (c.hidden || []).length, Object.keys(c.prices || {}).length]; });
   if (popups.length) add('popup_locations', 'Pop-up event locations. Pop-ups can hide items and use different prices than the main menu.', [['location', 'Name (matches orders.location).'], ['is_popup', 'true.'], ['start_date', 'First day.'], ['end_date', 'Last day.'], ['notes', 'Notes.'], ['hidden_items', 'Number of menu items hidden there.'], ['price_overrides', 'Number of items with a different price there.']], popups);
@@ -5816,7 +5836,7 @@ function buildAIExport(period, personal) {
     '## INSTRUCTIONS FOR THE AI (read first)\n' +
     '1. This is raw data from the point-of-sale system of a small cafe and ice cream shop. The owner will ask you questions about it. Use only this data. If something is missing or unclear, say so instead of guessing.\n' +
     '2. Each table is a CSV block that starts with "### TABLE <name>" and ends with "### END <name>". The first line inside is the header row. Read every block as its own CSV.\n' +
-    '3. Join tables on ids: order_id (orders, order_lines, order_line_addons, payments), item_id (menu_items, menu_prices, recipes, order_lines), ingredient_id (ingredients, recipes, addon_recipes, stock_log), shift_id (shifts, cash_movements, orders), customer_code (customers, orders). pos_export repeats the order and item details in one flat table (see its column meanings); orders, order_lines and the other tables hold the full detail.\n' +
+    '3. Join tables on ids: order_id (orders, order_lines, order_line_addons, payments), item_id (menu_items, menu_prices, recipes, order_lines), ingredient_id (ingredients, recipes, addon_recipes, stock_log), shift_id (shifts, cash_movements, orders), customer_code (customers, orders). pos_export repeats the order and item details in one flat table in the owner\'s import layout (see its column meanings); orders, order_lines and the other tables hold the full detail.\n' +
     '4. Sales = orders with status "paid". Exclude "voided" orders from sales, items sold and ingredient use. Net sales = orders.total. total = subtotal - discount - loyalty_discount + service_charge (+ tax if tax_inclusive is false). daily_summary and item_sales are ready-made totals you can use to check your own calculations.\n' +
     '5. Ingredient cost is calculated by the app from recipes x unit cost at the time of sale. Items without a recipe show 0, so treat gross profit and ingredient cost % carefully (see DATA QUALITY).\n' +
     '6. Dates and times are local shop time. Money is Philippine pesos (PHP).\n' +
@@ -5852,7 +5872,7 @@ function openAIExport() {
     '<p class="muted small" id="ai-sum" style="margin:6px 0 8px"></p>' +
     '<div class="btnrow" style="margin-bottom:10px"><button class="btn small" data-act="ai-csv">Download as CSV (POS export format)</button></div>' +
     '<p class="muted small" style="margin-bottom:10px">Upload the file to ChatGPT, Claude or Gemini and ask, for example: “Which items should I push or drop?”, “When do I need more staff?”, “What should I reorder this week?”</p>' +
-    '<div class="actions"><button class="btn" data-act="close">Close</button><button class="btn" data-act="ai-copy">Copy text</button>' + (navigator.share ? '<button class="btn" data-act="ai-share">Share</button>' : '') + '<button class="btn primary" data-act="ai-go">Download</button></div>');
+    '<div class="actions ai-actions"><button class="btn primary big" data-act="ai-go">Download</button><button class="btn" data-act="ai-copy">Copy text</button>' + (navigator.share ? '<button class="btn" data-act="ai-share">Share</button>' : '') + '<button class="btn" data-act="close">Close</button></div>');
   aiRefresh();
 }
 function aiFileName() { const d = new Date(); return 'crema-data-for-ai-' + dayKey(d) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + '.txt'; }
@@ -5903,7 +5923,7 @@ function renderSettings() {
   const qrRows = ['GCash', 'Maya'].map(m => '<div class="qrbox"><b>' + m + ' QR code</b>' + (S.qr[m] ? '<img class="qrimg" src="' + esc(S.qr[m]) + '" alt="' + m + ' QR">' : '<p class="muted small">Not set</p>') + '<div class="btnrow"><label class="btn small">' + (S.qr[m] ? 'Replace' : 'Upload') + '<input type="file" accept="image/*" data-qr="' + m + '" hidden></label>' + (S.qr[m] ? '<button class="btn small danger-o" data-act="qr-del" data-v="' + m + '">Remove</button>' : '') + '</div></div>').join('');
   const url = appURL(), isFile = !/^https?:/.test(url);
   const ck = (path, on, label) => '<label class="check"><input type="checkbox" data-setting="' + path + '"' + (on ? ' checked' : '') + '> ' + label + '</label>';
-  const jumps = [['Receipt', 'bx-receipt'], ['Tax and charges', 'bx-tax-and-charges'], ['Checkout options', 'bx-checkout-options'], ['Discounts', 'bx-discounts'], ['Expense categories', 'bx-expense-categories'], ['Loyalty', 'bx-loyalty-program'], ['Locations', 'bx-locations-and-pop-ups'], ['Shifts and security', 'bx-shifts-and-security'], ['Stock', 'bx-stock'], ['Targets', 'bx-targets'], ['Offline', 'bx-offline-use'], ['Share and devices', 'bx-share-and-devices'], ['Appearance', 'bx-appearance'], ['Data for AI', 'bx-data-for-ai'], ['Backup', 'bx-backup']];
+  const jumps = [['Receipt', 'bx-receipt'], ['Tax and charges', 'bx-tax-and-charges'], ['Checkout options', 'bx-checkout-options'], ['Discounts', 'bx-discounts'], ['Expense categories', 'bx-expense-categories'], ['Loyalty', 'bx-loyalty-program'], ['Locations', 'bx-locations-and-pop-ups'], ['Shifts and security', 'bx-shifts-and-security'], ['Stock', 'bx-stock'], ['Targets', 'bx-targets'], ['Offline', 'bx-offline-use'], ['Share and devices', 'bx-share-and-devices'], ['Appearance', 'bx-appearance'], ['Data for AI', 'bx-data-for-ai'], ['Export names', 'bx-export-names'], ['Backup', 'bx-backup']];
   $('#view').innerHTML = '<div class="page"><div class="page-head"><h2>Settings</h2></div><div class="chips" style="margin-bottom:10px">' + jumps.map(j => '<button class="chip" data-act="jump" data-v="' + j[1] + '">' + j[0] + '</button>').join('') + '</div>' + '<p class="muted small" style="margin:-2px 0 10px">App version: ' + APP_VERSION + '</p>' +
     box('Receipt',
       '<label class="f"><span>Shop name</span><input data-setting="shopName" value="' + esc(S.shopName) + '"></label>' +
@@ -5958,6 +5978,14 @@ function renderSettings() {
       'Sync files are plain text (.txt), so any chat or email app can send them. Staff can also use Send data to owner → Copy as text, and you paste it here with Paste sync text. Live sync between devices needs an online database. That can be added later using a free account.') +
     box('Appearance', ck('keepAwake', S.keepAwake === true, 'Keep the screen awake while the app is open' + (navigator.wakeLock ? '' : ' (this browser does not support it)')) + ck('showPeso', S.showPeso === true, 'Show the ₱ sign on the order screen (amounts on payments, receipts and reports always show ₱)') + '<p class="muted small" style="margin:0 0 8px">Currency: Philippine peso (PHP).</p>' + ck('anim', S.anim !== false, 'Animations (turn off if the app feels slow or you prefer less motion)') + ck('haptic', S.haptic !== false, 'Vibrate slightly when tapping (Android phones and tablets)') + '<label class="f" style="margin-top:6px"><span>On-screen number pad for amounts</span><select data-setting="numpad"><option value="auto"' + (S.numpad == null ? ' selected' : '') + '>Automatic (on for touch screens)</option><option value="on"' + (S.numpad === true ? ' selected' : '') + '>Always on</option><option value="off"' + (S.numpad === false ? ' selected' : '') + '>Off (use the keyboard)</option></select></label>' + '<div class="btnrow" style="margin-top:8px"><button class="btn" data-act="theme">' + (S.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode') + '</button></div>') +
     box('Data for AI', '<button class="btn primary" data-act="ai-export">Export data for AI</button>', 'Makes one text file of your raw data (sales, items, recipes, ingredients, expenses, shifts, staff hours) plus a built-in guide, so ChatGPT, Claude, Gemini or any other AI tool can analyze it. Each download is created fresh from the latest data on this device.') +
+    box('Export names', (function () {
+      const devs = Array.from(new Set(orders.map(o => o.dev || '').concat([settings.deviceCode || '']))).sort();
+      const cats = Array.from(new Set(categories().concat(orders.reduce((a, o) => a.concat((o.lines || []).map(l => l.cat || '')), []).filter(Boolean))));
+      return '<b class="small">Devices</b><p class="muted small" style="margin-bottom:6px">Name each device or counter the way it should appear in exports.</p>' +
+        devs.map(d => '<label class="f"><span>' + (d ? 'Device ' + esc(d) : 'Main device (no letter)') + '</span><input data-xdev="' + esc(d || 'main') + '" value="' + esc((S.deviceNames || {})[d || 'main'] || '') + '" placeholder="' + esc(deviceNameFor(d)) + '" autocomplete="off"></label>').join('') +
+        '<b class="small" style="display:block;margin-top:8px">Categories</b><p class="muted small" style="margin-bottom:6px">Exports use four groups. Choose the group for each of your menu categories.</p>' +
+        cats.map(c => '<label class="f"><span>' + esc(c) + '</span><select data-xcat="' + esc(c) + '">' + optHTML(EXPORT_GROUPS.map(g => [g, g]), exportGroupFor(c)) + '</select></label>').join('');
+    })(), 'Used by the POS export format (Data for AI → Download as CSV, and the pos_export table).') +
     box('Backup', storageMeterHTML() + '<div class="btnrow"><button class="btn primary" data-act="backup">Download backup</button>' + (navigator.share ? '<button class="btn" data-act="backup-share">Share backup</button>' : '') + '<label class="btn">Restore from backup<input type="file" id="restore" hidden></label><button class="btn danger-o" data-act="menu-reset">Restore original menu</button></div>' + archiveHTML(),
       'Everything is saved in this browser on this device. Download a backup regularly, and before clearing browser data. Staff are managed in the Team tab, and the activity log is in the Audit log tab.') +
     '</div>';
@@ -6510,6 +6538,10 @@ document.addEventListener('change', function (e) {
   } else if (t.dataset.tx && t.dataset.tx !== 'q') {
     ui.tx[t.dataset.tx] = t.type === 'checkbox' ? t.checked : t.value;
     if (t.dataset.tx === 'period') renderSales(); else renderTxBody();
+  } else if (t.dataset.xdev !== undefined) {
+    settings.deviceNames = settings.deviceNames || {}; settings.deviceNames[t.dataset.xdev] = t.value.trim(); saveSettings();
+  } else if (t.dataset.xcat !== undefined) {
+    settings.exportCats = settings.exportCats || {}; settings.exportCats[t.dataset.xcat] = t.value; saveSettings();
   } else if (t.id === 'ai-period' || t.id === 'ai-personal') {
     aiRefresh();
   } else if (t.id === 'sd-range') {
