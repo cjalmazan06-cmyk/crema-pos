@@ -743,6 +743,14 @@ body.dark .warn-box{background:#4A3416;color:#F0C98A}
 .actions.ai-actions .btn.primary{grid-column:1/-1}
 .aicosts summary{cursor:pointer;font-weight:600;padding:6px 0}
 .tbl.s2 .tr{grid-template-columns:1fr auto}
+.air{max-width:900px}.air-title{margin:0 0 4px}
+.air-sum{font-size:16px;line-height:1.5}
+.airl{margin:6px 0 0;padding-left:20px;display:grid;gap:6px;line-height:1.45}
+.airact{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
+.airact:first-of-type{border-top:0}
+.airact .pill{min-width:64px;text-align:center;text-transform:capitalize;flex:none}
+.air-foot{margin-top:16px}
+.air-tbl td,.air-tbl th{white-space:nowrap}
 </style>
 </head>
 <body>
@@ -2505,7 +2513,7 @@ function downloadCSV(name, rows) {
 const KEY = {
   menu: 'crema.menu.v1', orders: 'crema.orders.v1', settings: 'crema.settings.v1',
   staff: 'crema.staff.v1', discounts: 'crema.discounts.v1', mods: 'crema.mods.v1',
-  shifts: 'crema.shifts.v1', expenses: 'crema.expenses.v1', log: 'crema.log.v1', parked: 'crema.parked.v1',
+  shifts: 'crema.shifts.v1', expenses: 'crema.expenses.v1', log: 'crema.log.v1', parked: 'crema.parked.v1', aireports: 'crema.aireports.v1',
   ingredients: 'crema.ingredients.v1', stocklog: 'crema.stocklog.v1',
   modgroups: 'crema.modgroups.v1', customers: 'crema.customers.v1', giftcards: 'crema.giftcards.v1', timeclock: 'crema.timeclock.v1', notifs: 'crema.notifs.v1'
 };
@@ -2686,6 +2694,8 @@ let customers = load(KEY.customers, []);
 let giftcards = load(KEY.giftcards, []);
 let timeclock = load(KEY.timeclock, []);
 let notifs = load(KEY.notifs, []);
+let aireports = load(KEY.aireports, []).filter(r => r && typeof r.raw === 'string');
+const saveAIReports = () => save(KEY.aireports, aireports);
 let settings = Object.assign({
   shopName: 'Crema Coffee & Ice Cream', address: '', phone: '', tin: '',
   footer: 'Thank you! See you again.', paper: '58',
@@ -2743,7 +2753,7 @@ if (!loadedSettings.v || loadedSettings.v < 6) {
 }
 
 let me = null;                                       /* the person signed in */
-const APP_VERSION = 'v26 · 29 Nov 2026';
+const APP_VERSION = 'v28 · 29 Nov 2026';
 let installEvt = null, wakeLock = null, wakePending = false;   /* phone install prompt and screen-awake state */
 const isManager = () => !!me && me.role === 'manager';
 /* Roles: what each kind of staff member can do */
@@ -3002,7 +3012,7 @@ function createOwner() {
 
 /* ---- navigation, shown according to role ---- */
 const TABS = [['order', 'Order', 'sell', 0], ['queue', 'Queue', 'queue', 0], ['shift', 'Shift', 'shift', 0], ['sales', 'Transactions', 'sales', 0], ['customers', 'Customers', 'customers', 0],
-  ['home', 'Home', 'home', 1], ['analytics', 'Reports', 'reports', 1], ['inventory', 'Inventory', 'inventory', 1], ['menu', 'Menu', 'menu', 1], ['giftcards', 'Gift cards', 'giftcards', 1], ['expenses', 'Expenses', 'expenses', 1],
+  ['home', 'Home', 'home', 1], ['analytics', 'Reports', 'reports', 1], ['aireports', 'AI reports', 'reports', 1], ['inventory', 'Inventory', 'inventory', 1], ['menu', 'Menu', 'menu', 1], ['giftcards', 'Gift cards', 'giftcards', 1], ['expenses', 'Expenses', 'expenses', 1],
   ['team', 'Team', 'team', 2], ['data', 'Data', 'data', 2], ['audit', 'Audit log', 'audit', 2], ['settings', 'Settings', 'settings', 2]];
 const NAV_SECTIONS = ['Sell', 'Manage', 'Admin'];
 const canSee = t => { const r = TABS.find(x => x[0] === t); return !!r && can(r[2]); };
@@ -3070,6 +3080,7 @@ function setTab(t) {
   else if (t === 'home') renderHome();
   else if (t === 'customers') renderCustomers();
   else if (t === 'giftcards') renderGiftCards();
+  else if (t === 'aireports') renderAIReports();
   else if (t === 'team') renderTeam();
   else if (t === 'data') renderData();
   else if (t === 'audit') renderAudit();
@@ -4016,7 +4027,7 @@ function saveDiscount(id) {
 /* ---- backup ---- */
 function backupBuild() {
   settings.lastBackup = Date.now(); saveSettings();
-  const data = { app: 'crema-pos', version: 4, exportedAt: new Date().toISOString(), menu: menu, orders: orders, settings: settings, staff: staff, discounts: discounts, mods: mods, shifts: shifts, expenses: expenses, log: actlog, ingredients: ingredients, stocklog: stocklog, modgroups: modGroups, customers: customers, giftcards: giftcards, timeclock: timeclock, notifs: notifs };
+  const data = { app: 'crema-pos', version: 4, exportedAt: new Date().toISOString(), menu: menu, orders: orders, settings: settings, staff: staff, discounts: discounts, mods: mods, shifts: shifts, expenses: expenses, log: actlog, ingredients: ingredients, stocklog: stocklog, modgroups: modGroups, customers: customers, giftcards: giftcards, timeclock: timeclock, notifs: notifs, aireports: aireports };
   return { name: 'crema-pos-backup-' + dayKey() + '.txt', text: JSON.stringify(data, null, 2) };
 }
 function exportBackup() {
@@ -4060,8 +4071,9 @@ function importBackup(file, fresh) {
     if (Array.isArray(d.giftcards)) giftcards = cleanList(d.giftcards).map(g => Object.assign(g, { history: Array.isArray(g.history) ? g.history : [] }));
     if (Array.isArray(d.timeclock)) timeclock = cleanList(d.timeclock);
     if (Array.isArray(d.notifs)) notifs = cleanList(d.notifs);
+    if (Array.isArray(d.aireports)) aireports = cleanList(d.aireports).filter(r => typeof r.raw === 'string');
     applyFamilies(menu); settings.v = 6;
-    saveMenu(); saveOrders(); saveSettings(); saveStaff(); saveDiscounts(); saveMods(); saveShifts(); saveExpenses(); save(KEY.log, actlog); saveIngredients(); saveStocklog(); saveCustomers(); saveGiftcards(); saveTimeclock(); save(KEY.notifs, notifs);
+    saveMenu(); saveOrders(); saveSettings(); saveStaff(); saveDiscounts(); saveMods(); saveShifts(); saveExpenses(); save(KEY.log, actlog); saveIngredients(); saveStocklog(); saveCustomers(); saveGiftcards(); saveTimeclock(); save(KEY.notifs, notifs); saveAIReports();
     ui.tx.loc = settings.location;
     me = me ? (staff.find(s => s.id === me.id && s.active) || null) : null;
     logAct('Backup restored', '');
@@ -5747,7 +5759,65 @@ function buildCosts(rg) {
   return rows;
 }
 
-function buildAIExport(period, personal) {
+
+const AIR_KINDS = {
+  review: ['Business review', 'Cover the sales trend, best and worst days and hours, best sellers and slow movers, payment mix, discounts and voids, prep speed, costs and profit (use period_costs), and finish with the five most valuable actions.'],
+  sales: ['Sales and menu performance', 'Compare items, categories and sizes by units, revenue and margin (use recipes and ingredient costs). Say what to push, what to drop or reprice, how add-ons sell, and how pop-ups differ from the main branch if there are any.'],
+  ingredients: ['Ingredients and reordering', 'Work out ingredient use per day from sales x recipes, days of stock left, what to reorder and roughly how much, usage versus what recipes predict, and signs of waste or price changes.'],
+  costs: ['Costs and profit', 'Use period_costs: actual versus recipe cost of goods, prime cost (ingredients plus staff), expenses against sales, and an estimated profit. Point out what looks wrong or unusual and what to fix first.'],
+  staff: ['Staff and scheduling', 'Show the busiest hours by weekday, sales per labor hour, hours worked, and prep speed. Suggest how many people are needed in each part of the day. Do not criticize individuals.'],
+  controls: ['Cash, voids and discounts review', 'Review voids and discounts by person, reason and time of day, and cash drawer differences by shift. Report unusual patterns factually without accusing anyone, and suggest simple controls.'],
+  custom: ['Custom question', '']
+};
+const AIR_FORMAT = [
+  'CREMA REPORT FORMAT (the POS app reads this exactly):',
+  'Write the report as plain text between the two marker lines below, inside ONE code block. Do not put anything else inside the block. Use the section headers exactly as shown; leave out a section you do not need.',
+  '- Columns are separated by | . Never use | inside a value. No HTML, no Markdown tables, no emoji, no formulas.',
+  '- KPIS rows: label | value | note | tone. tone is good, bad or neutral. Values may include ₱ and %. Give 4 to 8 KPIs.',
+  '- ACTIONS rows: priority | action | why | expected impact. priority is high, medium or low. Order by importance, at most 8.',
+  '- TABLE: the first row is the column headings. At most 10 tables and 30 rows each.',
+  '- CHART: one row per point as label | number (plain numbers only). Put (bar) or (line) after the title. At most 6 charts.',
+  '- Base every number on the data in this file. Do not invent figures. Say in NOTES what is uncertain or missing.',
+  'Example of the block:',
+  '=== CREMA REPORT v1 ===',
+  'title: Business review',
+  'period: 2026-11-01 to 2026-11-29',
+  'summary: Two or three sentences: the main finding and the most important action.',
+  '',
+  '## KPIS',
+  'Net sales | ₱10,535 | up 8% vs previous period | good',
+  'Orders | 117 | ',
+  '',
+  '## HIGHLIGHTS',
+  '- A notable fact with numbers.',
+  '',
+  '## ACTIONS',
+  'priority | action | why | expected impact',
+  'high | Reorder milk | About 2 days of stock left | Avoid running out at the weekend',
+  '',
+  '## TABLE: Best sellers',
+  'Item | Units | Revenue',
+  'Latte | 120 | 8400',
+  '',
+  '## CHART: Net sales by day (bar)',
+  '2026-11-01 | 1200',
+  '2026-11-02 | 1500',
+  '',
+  '## SECTION: A short heading of your choice',
+  'A short paragraph, or lines starting with - for bullets.',
+  '',
+  '## NOTES',
+  '- Assumptions and data-quality limits.',
+  '=== END CREMA REPORT ==='
+].join('\n');
+function aiRequestText(req, periodLabel) {
+  if (!req || req.kind === 'none') return '';
+  const k = AIR_KINDS[req.kind] || AIR_KINDS.review, q = String(req.question || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+  const task = req.kind === 'custom' ? 'Answer this question from the owner using only the data in this file: "' + q + '". Give a short, clear answer with the numbers behind it.' : 'Write a "' + k[0] + '" report for ' + periodLabel + '. ' + k[1];
+  return '## REPORT REQUEST (do this now, the owner does not need to type anything else)\n' + task + '\nDeliver it in two ways: (1) a short plain-language summary in your reply, and (2) the full report as ONE block in the CREMA REPORT FORMAT below, inside a single code block, so the owner can copy it or save it as a text file and load it into the POS app. If you can create a downloadable file, also save that block as crema-report.txt.\n\n' + AIR_FORMAT + '\n\n';
+}
+
+function buildAIExport(period, personal, req) {
   personal = !!personal && isManager();
   const rg = aiRange(period), inR = ts => ts >= rg[0] && ts < rg[1], DAYN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const ords = orders.filter(o => inR(o.ts)).sort((a, b) => a.ts - b.ts), live = ords.filter(o => !isVoid(o));
@@ -5767,14 +5837,14 @@ function buildAIExport(period, personal) {
     ['cashier', 'Staff member who took the order.'], ['shift_id', 'Join to shifts.'], ['customer_code', 'Customer ID if one was attached (join to customers).'],
     ['subtotal', 'Sum of line totals before discounts and service charge.'], ['discount', 'Discount amount in PHP.'], ['discount_name', 'Which discount (e.g. Senior Citizen).'], ['discount_approved_by', 'Manager who approved the discount.'],
     ['loyalty_discount', 'Value of loyalty points redeemed.'], ['points_redeemed', 'Loyalty points used.'], ['points_earned', 'Loyalty points earned.'], ['service_charge', 'Service charge added.'], ['tax', 'VAT amount on the order (0 if VAT is off).'],
-    ['tax_inclusive', 'true if tax is already inside the prices.'], ['total', 'Amount the customer paid. NET SALES for the order.'], ['payment_methods', 'Methods used, joined with +.'], ['items', 'Number of items on the order.'],
-    ['ingredient_cost', 'Ingredient cost calculated from recipes (0 if items have no recipe).'], ['gross_profit', 'total minus ingredient_cost.'], ['prep_seconds', 'Seconds from payment to marked ready (blank if never marked).'],
+    ['tax_inclusive', 'true if tax is already inside the prices.'], ['total', 'Amount the customer paid. Includes VAT when VAT is on, and any service charge.'], ['net_sales', 'total minus tax. This is the Net sales figure the app\'s Reports tab shows (VAT removed, service charge kept).'], ['payment_methods', 'Methods used, joined with +.'], ['items', 'Number of items on the order.'],
+    ['ingredient_cost', 'Ingredient cost calculated from recipes (0 if items have no recipe).'], ['gross_profit', 'net_sales minus ingredient_cost.'], ['prep_seconds', 'Seconds from payment to marked ready (blank if never marked).'],
     ['pickup_wait_seconds', 'Seconds from ready to done (blank if not recorded).'], ['rush_sale', 'true if sold while an ingredient was out of stock.']
   ], ords.map(o => { const d = new Date(o.ts), items = sum(o.lines || [], l => l.qty); return [
     o.id, orderNo(o), o.dev || '', deviceNameFor(o.dev), o.date || dayKey(d), pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()), DAYN[d.getDay()], d.getHours(), o.location, o.type, keepRef(o.ref), o.status || 'paid',
     isVoid(o) ? (o.voidReason || '') : '', isVoid(o) ? (o.voidBy || '') : '', isVoid(o) ? aiTs(o.voidTs) : '', o.cashier || '', o.shiftId || '', o.customerCode || '',
-    o.subtotal, o.discount || 0, o.discountName || '', o.discountBy || '', o.loyaltyDiscount || 0, o.pointsRedeemed || 0, o.pointsEarned || 0, o.service || 0, o.tax || 0, !!o.taxInclusive, o.total, o.method || '', items,
-    o.cogs || 0, round2((o.total || 0) - (o.cogs || 0)), o.readyAt ? Math.round((o.readyAt - o.ts) / 1000) : '', o.doneAt && o.readyAt ? Math.round((o.doneAt - o.readyAt) / 1000) : '', !!o.rush]; }));
+    o.subtotal, o.discount || 0, o.discountName || '', o.discountBy || '', o.loyaltyDiscount || 0, o.pointsRedeemed || 0, o.pointsEarned || 0, o.service || 0, o.tax || 0, !!o.taxInclusive, o.total, round2((o.total || 0) - (o.tax || 0)), o.method || '', items,
+    o.cogs || 0, round2((o.total || 0) - (o.tax || 0) - (o.cogs || 0)), o.readyAt ? Math.round((o.readyAt - o.ts) / 1000) : '', o.doneAt && o.readyAt ? Math.round((o.doneAt - o.readyAt) / 1000) : '', !!o.rush]; }));
 
   const lineRows = [], addonRows = [];
   ords.forEach(o => (o.lines || []).forEach((l, i) => {
@@ -5856,13 +5926,13 @@ function buildAIExport(period, personal) {
   /* ---- ready-made summaries (calculated by the app from the tables above) ---- */
   const methods = []; live.forEach(o => orderPayments(o).forEach(p => { if (methods.indexOf(p.method) < 0) methods.push(p.method); }));
   const days = {}; const dk = (d, l) => d + '|' + l;
-  ords.forEach(o => { const k = dk(o.date || dayKey(new Date(o.ts)), o.location), d = days[k] || (days[k] = { date: o.date || dayKey(new Date(o.ts)), loc: o.location, n: 0, items: 0, gross: 0, disc: 0, net: 0, cogs: 0, vn: 0, va: 0, exp: 0, pay: {} });
+  ords.forEach(o => { const k = dk(o.date || dayKey(new Date(o.ts)), o.location), d = days[k] || (days[k] = { date: o.date || dayKey(new Date(o.ts)), loc: o.location, n: 0, items: 0, gross: 0, disc: 0, net: 0, cogs: 0, vn: 0, va: 0, exp: 0, pay: {}, vat: 0, col: 0 });
     if (isVoid(o)) { d.vn++; d.va = round2(d.va + o.total); return; }
-    d.n++; d.items += sum(o.lines || [], l => l.qty); d.gross = round2(d.gross + (o.subtotal || 0)); d.disc = round2(d.disc + (o.discount || 0) + (o.loyaltyDiscount || 0)); d.net = round2(d.net + o.total); d.cogs = round2(d.cogs + (o.cogs || 0));
+    d.n++; d.items += sum(o.lines || [], l => l.qty); d.gross = round2(d.gross + (o.subtotal || 0)); d.disc = round2(d.disc + (o.discount || 0) + (o.loyaltyDiscount || 0)); d.net = round2(d.net + o.total - (o.tax || 0)); d.vat = round2(d.vat + (o.tax || 0)); d.col = round2(d.col + o.total); d.cogs = round2(d.cogs + (o.cogs || 0));
     orderPayments(o).forEach(p => { d.pay[p.method] = round2((d.pay[p.method] || 0) + p.amount); }); });
-  expenses.filter(e => inR(e.ts)).forEach(e => { const k = dk(e.date, e.location), d = days[k] || (days[k] = { date: e.date, loc: e.location, n: 0, items: 0, gross: 0, disc: 0, net: 0, cogs: 0, vn: 0, va: 0, exp: 0, pay: {} }); d.exp = round2(d.exp + e.amount); });
-  add('daily_summary', 'CALCULATED by the app: one row per day and location. Excludes voided orders from sales (voids are shown separately).', [['date', 'Date.'], ['location', 'Branch.'], ['orders', 'Paid orders.'], ['items', 'Items sold.'], ['gross_sales', 'Sum of subtotals.'], ['discounts', 'Discounts given.'], ['net_sales', 'Sum of order totals.'], ['avg_order', 'net_sales / orders.'], ['ingredient_cost', 'From recipes.'], ['gross_profit', 'net_sales - ingredient_cost.'], ['voided_orders', 'Number voided.'], ['voided_amount', 'Value voided.'], ['expenses', 'Expenses logged that day.']].concat(methods.map(m => ['paid_' + aiSlug(m), 'Sales paid by ' + m + '.'])),
-    Object.keys(days).sort().map(k => { const d = days[k]; return [d.date, d.loc, d.n, d.items, d.gross, d.disc, d.net, d.n ? round2(d.net / d.n) : 0, d.cogs, round2(d.net - d.cogs), d.vn, d.va, d.exp].concat(methods.map(m => d.pay[m] || 0)); }));
+  expenses.filter(e => inR(e.ts)).forEach(e => { const k = dk(e.date, e.location), d = days[k] || (days[k] = { date: e.date, loc: e.location, n: 0, items: 0, gross: 0, disc: 0, net: 0, cogs: 0, vn: 0, va: 0, exp: 0, pay: {}, vat: 0, col: 0 }); d.exp = round2(d.exp + e.amount); });
+  add('daily_summary', 'CALCULATED by the app: one row per day and location. Excludes voided orders from sales (voids are shown separately).', [['date', 'Date.'], ['location', 'Branch.'], ['orders', 'Paid orders.'], ['items', 'Items sold.'], ['gross_sales', 'Sum of subtotals.'], ['discounts', 'Discounts given.'], ['net_sales', 'Sum of order totals minus VAT. Matches Net sales in the Reports tab.'], ['vat', 'VAT contained in those orders (0 if VAT is off).'], ['total_collected', 'Sum of order totals: what customers paid.'], ['avg_order', 'net_sales / orders.'], ['ingredient_cost', 'From recipes.'], ['gross_profit', 'net_sales - ingredient_cost.'], ['voided_orders', 'Number voided.'], ['voided_amount', 'Value voided.'], ['expenses', 'Expenses logged that day.']].concat(methods.map(m => ['paid_' + aiSlug(m), 'Sales paid by ' + m + '.'])),
+    Object.keys(days).sort().map(k => { const d = days[k]; return [d.date, d.loc, d.n, d.items, d.gross, d.disc, d.net, d.vat, d.col, d.n ? round2(d.net / d.n) : 0, d.cogs, round2(d.net - d.cogs), d.vn, d.va, d.exp].concat(methods.map(m => d.pay[m] || 0)); }));
   const its = {}; live.forEach(o => (o.lines || []).forEach(l => { const k = l.name + '|' + (l.cat || '') + '|' + (l.label || ''), x = its[k] || (its[k] = { name: l.name, cat: l.cat || '', size: l.label || '', qty: 0, rev: 0, cogs: 0, orders: {} }); x.qty += l.qty; x.rev = round2(x.rev + l.price * l.qty); x.cogs = round2(x.cogs + (l.cogs || 0)); x.orders[o.id] = 1; }));
   add('item_sales', 'CALCULATED by the app: sales per item and size for the period (voided orders excluded).', [['item_name', 'Item.'], ['category', 'Category.'], ['size', 'Size.'], ['qty', 'Units sold.'], ['revenue', 'PHP.'], ['ingredient_cost', 'From recipes.'], ['gross_profit', 'revenue - ingredient_cost.'], ['orders', 'Orders containing it.']],
     Object.keys(its).map(k => its[k]).sort((a, b) => b.rev - a.rev).map(x => [x.name, x.cat, x.size, x.qty, x.rev, x.cogs, round2(x.rev - x.cogs), Object.keys(x.orders).length]));
@@ -5885,11 +5955,12 @@ function buildAIExport(period, personal) {
     'Exported: ' + aiTs(Date.now()) + ' (' + tz + ') by ' + who + ' | App ' + APP_VERSION + ' | Device: ' + (settings.deviceCode || 'main') + '\n' +
     'Business: ' + settings.shopName + (settings.address ? ', ' + settings.address : '') + ' | Currency: PHP (Philippine peso)\n' +
     'Period of dated records: ' + (rg[0] ? aiTs(rg[0]).slice(0, 10) : 'beginning') + ' to ' + (isFinite(rg[1]) ? aiTs(Math.min(rg[1] - 1, Date.now())).slice(0, 10) : 'now') + ' (' + (AI_PERIODS.find(p => p[0] === period) || ['', period])[1] + ')\n\n' +
+    aiRequestText(req, (AI_PERIODS.find(p => p[0] === period) || ['', period])[1].toLowerCase()) +
     '## INSTRUCTIONS FOR THE AI (read first)\n' +
     '1. This is raw data from the point-of-sale system of a small cafe and ice cream shop. The owner will ask you questions about it. Use only this data. If something is missing or unclear, say so instead of guessing.\n' +
     '2. Each table is a CSV block that starts with "### TABLE <name>" and ends with "### END <name>". The first line inside is the header row. Read every block as its own CSV.\n' +
     '3. Join tables on ids: order_id (orders, order_lines, order_line_addons, payments), item_id (menu_items, menu_prices, recipes, order_lines), ingredient_id (ingredients, recipes, addon_recipes, stock_log), shift_id (shifts, cash_movements, orders), customer_code (customers, orders). pos_export repeats the order and item details in one flat table in the owner\'s import layout (see its column meanings), and period_costs gives the cost totals for the period; orders, order_lines and the other tables hold the full detail.\n' +
-    '4. Sales = orders with status "paid". Exclude "voided" orders from sales, items sold and ingredient use. Net sales = orders.total. total = subtotal - discount - loyalty_discount + service_charge (+ tax if tax_inclusive is false). daily_summary and item_sales are ready-made totals you can use to check your own calculations.\n' +
+    '4. Sales = orders with status "paid". Exclude "voided" orders from sales, items sold and ingredient use. Net sales = orders.net_sales (total minus VAT), the same figure as the app\'s Reports tab; orders.total is what the customer paid. total = subtotal - discount - loyalty_discount + service_charge (+ tax if tax_inclusive is false). daily_summary and item_sales are ready-made totals you can use to check your own calculations.\n' +
     '5. Ingredient cost is calculated by the app from recipes x unit cost at the time of sale. Items without a recipe show 0, so treat gross profit and ingredient cost % carefully (see DATA QUALITY).\n' +
     '6. Dates and times are local shop time. Money is Philippine pesos (PHP).\n' +
     '7. Show your working: say which tables and filters you used. Round money to 2 decimals. Finish with clear, practical recommendations the owner can act on.\n' +
@@ -5902,14 +5973,186 @@ function buildAIExport(period, personal) {
   const text = head + body;
   return { text: text, tables: T, orders: ords.length, lines: lineRows.length, bytes: new Blob([text]).size, tokens: Math.round(text.length / 4) };
 }
+
+/* =====================================================================
+   AI REPORTS: the AI writes a report in a fixed text format, the app reads it and shows it
+   ===================================================================== */
+const AIR_START = /={2,}\s*CREMA REPORT v?1\s*={2,}/i, AIR_END = /={2,}\s*END CREMA REPORT\s*={2,}/i;
+const aiInline = t => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+const airClean = t => String(t == null ? '' : t).replace(/\*\*|__|`/g, '').trim();
+function airCells(line) {
+  let t = line.trim();
+  if (t.charAt(0) === '|') t = t.slice(1);
+  if (t.charAt(t.length - 1) === '|') t = t.slice(0, -1);
+  return t.split('|').map(airClean);
+}
+const airIsSep = cells => cells.length > 0 && cells.every(c => /^:?-{2,}:?$/.test(c));
+const airNum = v => { const n = parseFloat(String(v).replace(/[₱,%\s]/g, '').replace(/,/g, '')); return isNaN(n) ? null : n; };
+function parseAIReport(raw) {
+  const t = String(raw || '').replace(/\r/g, '').replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"');
+  const a = t.search(AIR_START);
+  if (a < 0) return { err: 'No report found. The AI reply must include the line “=== CREMA REPORT v1 ===” and a closing “=== END CREMA REPORT ===”. Copy the whole reply and try again.' };
+  const nl = t.indexOf('\n', a), from = nl < 0 ? t.length : nl + 1, rest = t.slice(from), e = rest.search(AIR_END);
+  const body = e >= 0 ? rest.slice(0, e) : rest, warnings = e >= 0 ? [] : ['The report has no closing line, so it may be cut off.'];
+  const rep = { title: '', period: '', subtitle: '', summary: '', kpis: [], highlights: [], actions: [], blocks: [], notes: [], warnings: warnings };
+  let cur = null, lastKey = '';
+  body.split('\n').forEach(rawLine => {
+    const line = rawLine.replace(/\s+$/, ''), tr = line.trim();
+    if (/^```/.test(tr)) return;
+    const hm = /^#{1,4}\s*(.+?)\s*#*$/.exec(tr);
+    if (hm) {
+      const h = airClean(hm[1]), up = h.toUpperCase(); lastKey = '';
+      let m2;
+      if (/^KPI/.test(up)) cur = { kind: 'kpis' };
+      else if (/^HIGHLIGHT|^KEY FINDING|^FINDINGS/.test(up)) cur = { kind: 'highlights' };
+      else if (/^ACTION|^RECOMMENDATION/.test(up)) cur = { kind: 'actions' };
+      else if (/^NOTE|^ASSUMPTION/.test(up)) cur = { kind: 'notes' };
+      else if ((m2 = /^TABLE\s*[:\-–]\s*(.+)$/i.exec(h))) { cur = { kind: 'table', title: m2[1].trim(), head: null, rows: [] }; rep.blocks.push(cur); }
+      else if ((m2 = /^CHART\s*[:\-–]\s*(.+)$/i.exec(h))) { const ty = /\((bar|line)\)\s*$/i.exec(m2[1]); cur = { kind: 'chart', title: m2[1].replace(/\((bar|line)\)\s*$/i, '').trim(), type: ty ? ty[1].toLowerCase() : 'bar', rows: [] }; rep.blocks.push(cur); }
+      else { cur = { kind: 'text', title: h.replace(/^SECTION\s*[:\-–]\s*/i, ''), items: [] }; rep.blocks.push(cur); }
+      return;
+    }
+    if (!tr) { lastKey = ''; return; }
+    if (!cur) {
+      const km = /^(title|period|subtitle|summary|prepared for)\s*:\s*(.*)$/i.exec(airClean(tr));
+      if (km) { const k = km[1].toLowerCase(); if (k === 'prepared for') return; rep[k] = k === 'summary' ? tr.replace(/^[*_`\s]*summary[*_`\s]*:[*_`]*\s*/i, '').trim() : km[2].trim(); lastKey = k; }
+      else if (lastKey === 'summary') rep.summary += ' ' + tr;
+      return;
+    }
+    const bullet = /^[-*•]\s+(.*)$/.exec(tr), txt = bullet ? bullet[1] : tr;
+    if (cur.kind === 'kpis') {
+      const c = airCells(tr.replace(/^[-*•]\s+/, '')); if (c.length < 2 || airIsSep(c)) return;
+      if (/^(kpi|metric|label)$/i.test(c[0]) && /^value$/i.test(c[1])) return;
+      let tone = (c[3] || '').toLowerCase(); if (['good', 'bad', 'warn', 'neutral'].indexOf(tone) < 0) tone = /\bgood\b|\bup\b/i.test(c[2] || '') ? '' : '';
+      if (rep.kpis.length < 24) rep.kpis.push({ label: c[0], value: c[1], note: c[2] || '', tone: ['good', 'bad', 'warn'].indexOf(tone) >= 0 ? tone : '' });
+    } else if (cur.kind === 'actions') {
+      const c = airCells(tr.replace(/^[-*•]\s+/, '')); if (airIsSep(c)) return;
+      if (/^priority$/i.test(c[0])) return;
+      let pr = (c[0] || '').toLowerCase(); const hasPr = ['high', 'medium', 'low'].indexOf(pr) >= 0;
+      const act = hasPr ? { pr: pr, action: c[1] || '', why: c[2] || '', impact: c[3] || '' } : { pr: 'medium', action: c[0] || '', why: c[1] || '', impact: c[2] || '' };
+      if (act.action && rep.actions.length < 30) rep.actions.push(act);
+    } else if (cur.kind === 'highlights' || cur.kind === 'notes') {
+      const list = cur.kind === 'highlights' ? rep.highlights : rep.notes; if (list.length < 60) list.push(airClean(txt).length ? txt.replace(/\*\*(.+?)\*\*/g, '**$1**') : '');
+    } else if (cur.kind === 'table') {
+      const c = airCells(tr); if (airIsSep(c)) return;
+      if (!cur.head) cur.head = c; else if (cur.rows.length < 200) cur.rows.push(c);
+    } else if (cur.kind === 'chart') {
+      if (/^type\s*:\s*(bar|line)$/i.test(airClean(tr))) { cur.type = airClean(tr).split(':')[1].trim().toLowerCase(); return; }
+      const c = airCells(tr); if (airIsSep(c) || c.length < 2) return;
+      const v = airNum(c[1]); if (v !== null && cur.rows.length < 400) cur.rows.push({ label: c[0], v: v });
+    } else if (cur.kind === 'text') { if (cur.items.length < 80) cur.items.push({ bullet: !!bullet, text: txt }); }
+  });
+  rep.title = airClean(rep.title); rep.period = airClean(rep.period); rep.summary = rep.summary.trim();
+  const has = rep.title || rep.summary || rep.kpis.length || rep.highlights.length || rep.actions.length || rep.blocks.length || rep.notes.length;
+  if (!has) return { err: 'The report block was empty. Ask the AI to fill in the report using the format in the file.' };
+  if (!rep.title) rep.title = 'AI report';
+  return { rep: rep };
+}
+function airChartSVG(b) {
+  const pts = b.rows; if (pts.length < 2) return '<p class="muted small">Not enough numbers to draw this chart.</p>';
+  const W = 640, H = 240, L = 46, R = 12, T = 16, B = 44, n = pts.length, max = Math.max.apply(null, pts.map(p => p.v).concat([1])), min = Math.min(0, Math.min.apply(null, pts.map(p => p.v)));
+  const sx = i => L + (n === 1 ? 0 : i * (W - L - R) / (n - 1)), bw = (W - L - R) / n, y = v => T + (H - T - B) * (1 - (v - min) / ((max - min) || 1));
+  const every = Math.max(1, Math.ceil(n / 12)), fmt = v => Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : String(Math.round(v * 100) / 100);
+  let g = '<line x1="' + L + '" y1="' + y(0) + '" x2="' + (W - R) + '" y2="' + y(0) + '" stroke="var(--line)"/>' + [0, 0.5, 1].map(f => { const v = min + (max - min) * f; return '<text x="' + (L - 6) + '" y="' + (y(v) + 4) + '" text-anchor="end" font-size="11" fill="var(--muted)">' + esc(fmt(v)) + '</text>'; }).join('');
+  if (b.type === 'line') {
+    g += '<polyline fill="none" stroke="var(--brand)" stroke-width="2.5" points="' + pts.map((p, i) => sx(i).toFixed(1) + ',' + y(p.v).toFixed(1)).join(' ') + '"/>' + pts.map((p, i) => '<circle cx="' + sx(i).toFixed(1) + '" cy="' + y(p.v).toFixed(1) + '" r="3.5" fill="var(--brand)"><title>' + esc(p.label + ': ' + fmt(p.v)) + '</title></circle>').join('');
+  } else {
+    g += pts.map((p, i) => { const x = L + i * bw + bw * 0.15, h2 = Math.abs(y(p.v) - y(0)); return '<rect x="' + x.toFixed(1) + '" y="' + Math.min(y(p.v), y(0)).toFixed(1) + '" width="' + (bw * 0.7).toFixed(1) + '" height="' + Math.max(h2, 1).toFixed(1) + '" rx="3" fill="var(--brand)"><title>' + esc(p.label + ': ' + fmt(p.v)) + '</title></rect>' + (n <= 12 ? '<text x="' + (x + bw * 0.35).toFixed(1) + '" y="' + (Math.min(y(p.v), y(0)) - 4).toFixed(1) + '" text-anchor="middle" font-size="11" fill="var(--ink)">' + esc(fmt(p.v)) + '</text>' : ''); }).join('');
+  }
+  g += pts.map((p, i) => i % every === 0 ? '<text x="' + (b.type === 'line' ? sx(i) : L + i * bw + bw / 2).toFixed(1) + '" y="' + (H - B + 16) + '" text-anchor="middle" font-size="11" fill="var(--muted)">' + esc(p.label.length > 10 ? p.label.slice(0, 9) + '…' : p.label) + '</text>' : '').join('');
+  return '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(b.title) + '" style="width:100%;height:auto;display:block">' + g + '</svg>';
+}
+function aiReportHTML(rep) {
+  const tbl = b => !b.head ? '' : '<div class="dxwrap"><table class="dx air-tbl"><thead><tr>' + b.head.map(h => '<th><span style="padding:10px 12px;display:block;font-weight:600;color:var(--muted);white-space:nowrap">' + esc(h) + '</span></th>').join('') + '</tr></thead><tbody>' +
+    b.rows.map(r => '<tr>' + b.head.map((h, i) => '<td style="padding:8px 12px' + (airNum(r[i]) !== null && /^[\d₱,.\s%-]+$/.test(r[i] || '') ? ';text-align:right' : '') + '">' + esc(r[i] || '') + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+  return '<div class="air">' +
+    '<h2 class="air-title">' + esc(rep.title) + '</h2>' + (rep.period || rep.subtitle ? '<p class="muted">' + esc([rep.period, rep.subtitle].filter(Boolean).join(' · ')) + '</p>' : '') +
+    (rep.warnings.length ? '<p class="warn-box">' + esc(rep.warnings.join(' ')) + '</p>' : '') +
+    (rep.summary ? '<div class="box air-sum">' + aiInline(rep.summary) + '</div>' : '') +
+    (rep.kpis.length ? '<div class="kpis">' + rep.kpis.map(k => kpiHTML(esc(k.label), esc(k.value), '', esc(k.note), k.tone)).join('') + '</div>' : '') +
+    (rep.highlights.length ? '<div class="box"><h3 class="bh">Highlights</h3><ul class="airl">' + rep.highlights.map(h => '<li>' + aiInline(h) + '</li>').join('') + '</ul></div>' : '') +
+    (rep.actions.length ? '<div class="box"><h3 class="bh">Recommended actions</h3>' + rep.actions.map(a => '<div class="airact"><span class="pill ' + (a.pr === 'high' ? 'bad' : (a.pr === 'low' ? 'ok' : 'warn')) + '">' + esc(a.pr) + '</span><div><b>' + aiInline(a.action) + '</b>' + (a.why ? '<div class="muted small">Why: ' + aiInline(a.why) + '</div>' : '') + (a.impact ? '<div class="muted small">Impact: ' + aiInline(a.impact) + '</div>' : '') + '</div></div>').join('') + '</div>' : '') +
+    rep.blocks.map(b => '<div class="box"><h3 class="bh">' + esc(b.title) + '</h3>' + (b.kind === 'table' ? tbl(b) : (b.kind === 'chart' ? airChartSVG(b) : b.items.map(i => i.bullet ? '<ul class="airl"><li>' + aiInline(i.text) + '</li></ul>' : '<p>' + aiInline(i.text) + '</p>').join(''))) + '</div>').join('') +
+    (rep.notes.length ? '<div class="box"><h3 class="bh">Notes and assumptions</h3><ul class="airl">' + rep.notes.map(h => '<li>' + aiInline(h) + '</li>').join('') + '</ul></div>' : '') +
+    '<p class="muted small air-foot">Written by an AI from your exported data. Check the key numbers against the Reports tab before acting on them.</p></div>';
+}
+function importAIReport(raw, how) {
+  const r = parseAIReport(raw); if (r.err) return r;
+  if (raw.length > 250000) return { err: 'That report is too large to save (over 250 KB).' };
+  const start = String(raw).search(AIR_START), endM = AIR_END.exec(String(raw)), text = String(raw).slice(start, endM ? endM.index + endM[0].length : undefined);
+  const rec = { id: uid(), ts: Date.now(), by: me ? me.name : '', title: r.rep.title, period: r.rep.period, raw: text };
+  aireports.unshift(rec); if (aireports.length > 30) aireports = aireports.slice(0, 30);
+  saveAIReports(); logAct('AI report imported', r.rep.title + ' (' + how + ')');
+  return { id: rec.id, rep: r.rep };
+}
+function renderAIReports() {
+  const open = ui.airOpen && aireports.find(x => x.id === ui.airOpen);
+  if (open) {
+    const p = parseAIReport(open.raw);
+    $('#view').innerHTML = '<div class="page"><div class="page-head no-print"><button class="btn" data-act="air-back">← All reports</button><div class="btnrow"><button class="btn" data-act="air-print">Print / PDF</button><button class="btn danger-o" data-act="air-del" data-id="' + open.id + '">Delete</button></div></div>' +
+      (p.err ? '<p class="empty">' + esc(p.err) + '</p>' : aiReportHTML(p.rep)) + '<p class="muted small no-print">Imported ' + esc(fmtDT(open.ts)) + (open.by ? ' by ' + esc(open.by) : '') + '</p></div>';
+    return;
+  }
+  ui.airOpen = null;
+  $('#view').innerHTML = '<div class="page"><div class="page-head"><h2>AI reports</h2><div class="btnrow"><label class="btn">Import report file<input type="file" id="imp-aireport" hidden></label><button class="btn" data-act="air-paste">Paste report text</button><button class="btn primary" data-act="ai-export">Data for AI</button></div></div>' +
+    '<div class="box"><h3 class="bh">How it works</h3><ol class="airl"><li><b>Data for AI</b>: choose the report you want and download the file. The file tells the AI what to write and in which format.</li><li>Upload the file to Gemini (or any AI) and send: <i>Follow the instructions in the file.</i></li><li>Save the report the AI writes (or copy its reply), then use <b>Import report file</b> or <b>Paste report text</b> here.</li></ol></div>' +
+    (aireports.length ? '<div class="mlist">' + aireports.map(r => '<div class="orow"><div><b>' + esc(r.title) + '</b><div class="muted small">' + esc(r.period || '') + (r.period ? ' · ' : '') + 'imported ' + esc(fmtDT(r.ts)) + (r.by ? ' by ' + esc(r.by) : '') + '</div></div><div class="o-right"><button class="btn primary small" data-act="air-open" data-id="' + r.id + '">Open</button></div></div>').join('') + '</div>'
+      : '<p class="empty">No reports yet. Import one from your AI, or <button class="link" data-act="air-sample">try a sample report</button> to see how it looks.</p>') + '</div>';
+}
+function openAIReportPaste() {
+  openModal('<h2>Paste report text</h2><p class="muted small" style="margin-bottom:8px">Paste the AI’s reply or the report it wrote. Extra words around the report block are fine.</p><textarea id="air-text" rows="8" style="width:100%" autocomplete="off" data-focus></textarea><p class="err" id="air-err"></p><div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="air-go">Show report</button></div>');
+}
+function aiReportShow(r) { ui.airOpen = r.id; closeModal(); if (ui.tab !== 'aireports') setTab('aireports'); else renderAIReports(); }
+const AIR_SAMPLE = `=== CREMA REPORT v1 ===
+title: Sample report (not real data)
+period: 2026-11-01 to 2026-11-29
+summary: This is only an example of how an AI report looks in the app. Sales grew through the month, **weekends** carry most of the revenue, and milk is the ingredient to watch.
+
+## KPIS
+Net sales | ₱10,535 | up 8% vs previous period | good
+Orders | 117 | 4 per day
+Average order | ₱90 | down 3% | bad
+Ingredient cost | 7% | target 30% or less | good
+
+## HIGHLIGHTS
+- **Fridays** between 4 and 6 pm are the busiest time.
+- Ice Cream Cone is the best seller by units.
+
+## ACTIONS
+priority | action | why | expected impact
+high | Reorder milk | About 2 days of stock left | Avoid running out at the weekend
+medium | Promote the Spanish Latte | High margin, slow seller | Raise the average order
+low | Review the sundae price | Very cheap for what it costs | Small margin gain
+
+## TABLE: Best sellers
+Item | Units | Revenue
+Ice Cream Cone | 52 | 520
+Latte | 31 | 2170
+Spanish Latte | 18 | 1440
+
+## CHART: Net sales by week (bar)
+Week 1 | 2100
+Week 2 | 2600
+Week 3 | 2800
+Week 4 | 3035
+
+## SECTION: What to watch
+Milk use is rising faster than sales.
+- Check portion sizes on lattes.
+- Count stock every Sunday.
+
+## NOTES
+- Example only. Real reports use your exported data.
+=== END CREMA REPORT ===`;
+
 function aiOpts() {
-  ui.ai = ui.ai || { period: '30d', personal: false };
-  const p = $('#ai-period'), c = $('#ai-personal');
-  if (p) ui.ai.period = p.value; if (c) ui.ai.personal = c.checked;
+  ui.ai = ui.ai || { period: '30d', personal: false, report: 'review', question: '' };
+  const p = $('#ai-period'), c = $('#ai-personal'), rk = $('#ai-report'), q = $('#ai-question');
+  if (p) ui.ai.period = p.value; if (c) ui.ai.personal = c.checked; if (rk) ui.ai.report = rk.value; if (q) ui.ai.question = q.value;
   return ui.ai;
 }
 function aiRefresh() {
-  const o = aiOpts(), r = buildAIExport(o.period, o.personal), el = $('#ai-sum'); if (!el) return;
+  const o = aiOpts(), r = buildAIExport(o.period, o.personal, { kind: o.report, question: o.question }), el = $('#ai-sum'); if (!el) return;
   const cb = $('#ai-costs'); if (cb) { const cr = buildCosts(aiRange(o.period)); cb.innerHTML = '<div class="tbl s2">' + cr.map(x => '<div class="tr"><span>' + esc(x[0]) + '</span><b>' + (x[1] === '' ? 'n/a' : peso(x[1])) + '</b></div>').join('') + '</div><p class="muted small">Also saved in the file as the period_costs table. Stock values are estimates.</p>'; }
   const kb = Math.round(r.bytes / 1024), big = r.bytes > 1500000;
   el.innerHTML = esc(r.orders + ' orders, ' + r.lines + ' item lines, ' + r.tables.length + ' tables · about ' + (kb >= 1024 ? (kb / 1024).toFixed(1) + ' MB' : kb + ' KB') + ' (roughly ' + r.tokens.toLocaleString() + ' tokens)') +
@@ -5917,15 +6160,18 @@ function aiRefresh() {
 }
 function openAIExport() {
   if (!can('export') && !can('settings')) return;
-  ui.ai = ui.ai || { period: '30d', personal: false };
+  ui.ai = ui.ai || { period: '30d', personal: false, report: 'review', question: '' };
+  ui.ai.report = ui.ai.report || 'review'; ui.ai.question = ui.ai.question || '';
   openModal('<h2>Data for AI</h2>' +
     '<p class="muted small" style="margin-bottom:10px">One text file with your raw sales, items, add-ons, recipes, ingredients, expenses, shifts, staff hours and more, with a built-in guide so any AI tool can read it. Every download is made fresh from the data on this device right now.</p>' +
     '<label class="f"><span>Which period?</span><select id="ai-period">' + optHTML(AI_PERIODS, ui.ai.period) + '</select></label>' +
+    '<label class="f"><span>Ask the AI to write this report</span><select id="ai-report">' + optHTML([['none', 'No report, just the data']].concat(Object.keys(AIR_KINDS).map(k => [k, AIR_KINDS[k][0]])), ui.ai.report) + '</select></label>' +
+    '<label class="f" id="ai-qwrap"' + (ui.ai.report === 'custom' ? '' : ' hidden') + '><span>Your question</span><textarea id="ai-question" rows="2" maxlength="500" placeholder="e.g. Which three items should I drop from the menu?" autocomplete="off">' + esc(ui.ai.question) + '</textarea></label>' +
     (isManager() ? '<label class="check"><input type="checkbox" id="ai-personal"' + (ui.ai.personal ? ' checked' : '') + '> Include personal details: customer names, phones and emails, staff pay rates, gift card codes</label>' : '') +
     '<p class="muted small" id="ai-sum" style="margin:6px 0 8px"></p>' +
     '<div class="btnrow" style="margin-bottom:10px"><button class="btn small" data-act="ai-csv">Download as CSV (POS export format)</button></div>' +
     '<details class="aicosts" style="margin-bottom:10px"><summary>Costs for this period</summary><div id="ai-costs"></div></details>' +
-    '<p class="muted small" style="margin-bottom:10px">Upload the file to ChatGPT, Claude or Gemini and ask, for example: “Which items should I push or drop?”, “When do I need more staff?”, “What should I reorder this week?”</p>' +
+    '<p class="muted small" style="margin-bottom:10px">Upload the file to Gemini (or ChatGPT, Claude) and send: <b>Follow the instructions in the file.</b> Then bring the report back under <b>AI reports</b> to read it here.</p>' +
     '<div class="actions ai-actions"><button class="btn primary big" data-act="ai-go">Download</button><button class="btn" data-act="ai-copy">Copy text</button>' + (navigator.share ? '<button class="btn" data-act="ai-share">Share</button>' : '') + '<button class="btn" data-act="close">Close</button></div>');
   aiRefresh();
 }
@@ -5938,10 +6184,10 @@ function aiCsv() {
   downloadFile(name, '\ufeff' + [POS_COLS.join(',')].concat(rows.map(r => r.map(cell).join(','))).join('\r\n') + '\r\n', 'text/csv');
   aiLog(o, 'POS CSV'); toast('Downloaded ' + rows.length + ' rows');
 }
-function aiDownload() { const o = aiOpts(), r = buildAIExport(o.period, o.personal); downloadFile(aiFileName(), r.text, 'text/plain'); aiLog(o, 'download'); toast('Downloaded. Upload it to your AI tool.'); }
-async function aiCopy() { const o = aiOpts(), r = buildAIExport(o.period, o.personal); const ok = await copyText(Promise.resolve(r.text)); aiLog(o, 'copy'); toast(ok ? 'Copied. Paste it into your AI chat.' : 'Could not copy. Use Download instead.'); }
+function aiDownload() { const o = aiOpts(), r = buildAIExport(o.period, o.personal, { kind: o.report, question: o.question }); downloadFile(aiFileName(), r.text, 'text/plain'); aiLog(o, 'download'); toast('Downloaded. Upload it to your AI tool.'); }
+async function aiCopy() { const o = aiOpts(), r = buildAIExport(o.period, o.personal, { kind: o.report, question: o.question }); const ok = await copyText(Promise.resolve(r.text)); aiLog(o, 'copy'); toast(ok ? 'Copied. Paste it into your AI chat.' : 'Could not copy. Use Download instead.'); }
 async function aiShare() {
-  const o = aiOpts(), r = buildAIExport(o.period, o.personal);
+  const o = aiOpts(), r = buildAIExport(o.period, o.personal, { kind: o.report, question: o.question });
   try { const f = new File([r.text], aiFileName(), { type: 'text/plain' }); if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: 'Crema data for AI' }); aiLog(o, 'share'); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
   aiDownload();
 }
@@ -6178,7 +6424,7 @@ function openAccountMenu() {
    ===================================================================== */
 let charging = false;
 const handlers = {
-  tab: el => setTab(el.dataset.v),
+  tab: el => { if (el.dataset.v === 'aireports') ui.airOpen = null; setTab(el.dataset.v); },
   close: () => closeModal(),
   lock: () => lockApp(),
   su: () => {},
@@ -6374,6 +6620,15 @@ const handlers = {
     settings.deviceCode = v.slice(0, 2); saveSettings(); logAct('Device letter set', settings.deviceCode); showLock();
   },
   'dv-skip': () => showLock(),
+
+  /* AI reports */
+  'air-open': el => { ui.airOpen = el.dataset.id; renderAIReports(); },
+  'air-back': () => { ui.airOpen = null; renderAIReports(); },
+  'air-print': () => printAnalytics(),
+  'air-del': async el => { if (await confirmBox('Delete this report from this device?', 'Delete', true)) { aireports = aireports.filter(r => r.id !== el.dataset.id); saveAIReports(); ui.airOpen = null; renderAIReports(); } },
+  'air-paste': () => openAIReportPaste(),
+  'air-go': () => { const raw = $('#air-text').value; if (!raw.trim()) { $('#air-err').textContent = 'Paste the report first.'; return; } const r = importAIReport(raw, 'pasted'); if (r.err) { $('#air-err').textContent = r.err; return; } aiReportShow(r); },
+  'air-sample': () => { const r = importAIReport(AIR_SAMPLE, 'sample'); if (!r.err) aiReportShow(r); },
 
   /* data for AI */
   'ai-export': () => openAIExport(),
@@ -6600,6 +6855,12 @@ document.addEventListener('change', function (e) {
     settings.costMap = settings.costMap || {}; settings.costMap[t.dataset.xcost] = t.value; saveSettings(); if ($('#ai-costs')) aiRefresh();
   } else if (t.dataset.xcat !== undefined) {
     settings.exportCats = settings.exportCats || {}; settings.exportCats[t.dataset.xcat] = t.value; saveSettings();
+  } else if (t.id === 'imp-aireport' && t.files && t.files[0]) {
+    readFileText(t.files[0], function (txt) { const r = importAIReport(txt, 'file'); if (r.err) openModal('<h2>Could not read the report</h2><p>' + esc(r.err) + '</p><div class="actions"><button class="btn primary" data-act="close">OK</button></div>'); else aiReportShow(r); }); t.value = '';
+  } else if (t.id === 'ai-report') {
+    const qw = $('#ai-qwrap'); if (qw) qw.hidden = t.value !== 'custom'; aiRefresh();
+  } else if (t.id === 'ai-question') {
+    aiRefresh();
   } else if (t.id === 'ai-period' || t.id === 'ai-personal') {
     aiRefresh();
   } else if (t.id === 'sd-range') {
