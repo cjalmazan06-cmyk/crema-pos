@@ -2734,7 +2734,7 @@ if (!loadedSettings.v || loadedSettings.v < 6) {
 }
 
 let me = null;                                       /* the person signed in */
-const APP_VERSION = 'v22 · 17 Nov 2026';
+const APP_VERSION = 'v23 · 29 Nov 2026';
 let installEvt = null, wakeLock = null, wakePending = false;   /* phone install prompt and screen-awake state */
 const isManager = () => !!me && me.role === 'manager';
 /* Roles: what each kind of staff member can do */
@@ -5655,6 +5655,29 @@ function aiCell(v) {
   const t = String(v).replace(/\r?\n/g, ' ');
   return /[",]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
 }
+/* Flat "POS export" format (the owner's template): one row per item line, order details repeated on each row */
+const POS_COLS = ['order_id', 'datetime', 'device', 'cashier', 'channel', 'item', 'category', 'qty', 'unit_price', 'discount', 'line_total', 'payment', 'status'];
+const POS_DESC = {
+  order_id: 'Order id (same as orders.order_id; the receipt number is orders.order_no).', datetime: 'Local date and time the order was paid, YYYY-MM-DD HH:MM:SS.', device: 'Device letter that took the order, or main.',
+  cashier: 'Staff member who took the order.', channel: 'Dine-in, Takeout or Delivery.', item: 'Item name with size in brackets, e.g. Latte (M). Add-ons are already inside unit_price (details in order_line_addons).',
+  category: 'Menu category.', qty: 'Quantity.', unit_price: 'Price per unit including add-ons, PHP.',
+  discount: 'This line\'s share of the order discount and loyalty redemption (the app discounts a whole order, so it is spread across the lines by value; the shares add up to the order discount).',
+  line_total: 'qty x unit_price minus discount, PHP. Service charge and VAT are not included (see orders). Adding line_total over the rows of an order gives subtotal minus discounts.',
+  payment: 'Payment method(s) for the whole order, e.g. Cash or Cash + GCash.', status: 'paid or voided. Voided rows are NOT sales.'
+};
+function posExportRows(ords) {
+  const rows = [];
+  ords.forEach(o => {
+    const ls = o.lines || [], gross = sum(ls, l => l.price * l.qty), disc = round2((o.discount || 0) + (o.loyaltyDiscount || 0));
+    let left = disc;
+    ls.forEach((l, i) => {
+      const g = round2(l.price * l.qty), d = i === ls.length - 1 ? left : (gross > 0 ? round2(disc * g / gross) : 0);
+      left = round2(left - d);
+      rows.push([o.id, aiTs(o.ts), o.dev || 'main', o.cashier || '', o.type, l.name + (l.label ? ' (' + l.label + ')' : ''), l.cat || '', l.qty, l.price, d, round2(g - d), o.method || '', o.status || 'paid']);
+    });
+  });
+  return rows;
+}
 function aiSlug(m) { return String(m).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''); }
 
 function buildAIExport(period, personal) {
@@ -5669,6 +5692,7 @@ function buildAIExport(period, personal) {
   const ingUnit = id => { const g = ingById(id); return g ? g.unit : ''; };
 
   /* ---- sales ---- */
+  add('pos_export', 'FLAT VIEW in the owner\'s standard POS export format: one row per item line with the order details repeated on each row. Same data as orders + order_lines + payments, handy for quick analysis.', POS_COLS.map(c => [c, POS_DESC[c]]), posExportRows(ords));
   add('orders', 'One row per order (the main sales table).', [
     ['order_id', 'Unique id. Join to order_lines, order_line_addons and payments.'], ['order_no', 'Receipt number, e.g. #A-014 (device letter, then running number for the day).'], ['device', 'Device letter that took the order (blank = main device).'],
     ['date', 'Local date YYYY-MM-DD.'], ['time', 'Local time HH:MM:SS.'], ['weekday', 'Mon to Sun.'], ['hour', 'Hour of day 0-23.'], ['location', 'Branch or pop-up where it was sold.'], ['order_type', 'Dine-in, Takeout or Delivery.'],
@@ -5792,7 +5816,7 @@ function buildAIExport(period, personal) {
     '## INSTRUCTIONS FOR THE AI (read first)\n' +
     '1. This is raw data from the point-of-sale system of a small cafe and ice cream shop. The owner will ask you questions about it. Use only this data. If something is missing or unclear, say so instead of guessing.\n' +
     '2. Each table is a CSV block that starts with "### TABLE <name>" and ends with "### END <name>". The first line inside is the header row. Read every block as its own CSV.\n' +
-    '3. Join tables on ids: order_id (orders, order_lines, order_line_addons, payments), item_id (menu_items, menu_prices, recipes, order_lines), ingredient_id (ingredients, recipes, addon_recipes, stock_log), shift_id (shifts, cash_movements, orders), customer_code (customers, orders).\n' +
+    '3. Join tables on ids: order_id (orders, order_lines, order_line_addons, payments), item_id (menu_items, menu_prices, recipes, order_lines), ingredient_id (ingredients, recipes, addon_recipes, stock_log), shift_id (shifts, cash_movements, orders), customer_code (customers, orders). pos_export repeats the order and item details in one flat table (see its column meanings); orders, order_lines and the other tables hold the full detail.\n' +
     '4. Sales = orders with status "paid". Exclude "voided" orders from sales, items sold and ingredient use. Net sales = orders.total. total = subtotal - discount - loyalty_discount + service_charge (+ tax if tax_inclusive is false). daily_summary and item_sales are ready-made totals you can use to check your own calculations.\n' +
     '5. Ingredient cost is calculated by the app from recipes x unit cost at the time of sale. Items without a recipe show 0, so treat gross profit and ingredient cost % carefully (see DATA QUALITY).\n' +
     '6. Dates and times are local shop time. Money is Philippine pesos (PHP).\n' +
@@ -5825,13 +5849,21 @@ function openAIExport() {
     '<p class="muted small" style="margin-bottom:10px">One text file with your raw sales, items, add-ons, recipes, ingredients, expenses, shifts, staff hours and more, with a built-in guide so any AI tool can read it. Every download is made fresh from the data on this device right now.</p>' +
     '<label class="f"><span>Which period?</span><select id="ai-period">' + optHTML(AI_PERIODS, ui.ai.period) + '</select></label>' +
     (isManager() ? '<label class="check"><input type="checkbox" id="ai-personal"' + (ui.ai.personal ? ' checked' : '') + '> Include personal details: customer names, phones and emails, staff pay rates, gift card codes</label>' : '') +
-    '<p class="muted small" id="ai-sum" style="margin:6px 0 10px"></p>' +
+    '<p class="muted small" id="ai-sum" style="margin:6px 0 8px"></p>' +
+    '<div class="btnrow" style="margin-bottom:10px"><button class="btn small" data-act="ai-csv">Download as CSV (POS export format)</button></div>' +
     '<p class="muted small" style="margin-bottom:10px">Upload the file to ChatGPT, Claude or Gemini and ask, for example: “Which items should I push or drop?”, “When do I need more staff?”, “What should I reorder this week?”</p>' +
     '<div class="actions"><button class="btn" data-act="close">Close</button><button class="btn" data-act="ai-copy">Copy text</button>' + (navigator.share ? '<button class="btn" data-act="ai-share">Share</button>' : '') + '<button class="btn primary" data-act="ai-go">Download</button></div>');
   aiRefresh();
 }
 function aiFileName() { const d = new Date(); return 'crema-data-for-ai-' + dayKey(d) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + '.txt'; }
 function aiLog(o, how) { logAct('Data exported for AI', (AI_PERIODS.find(p => p[0] === o.period) || ['', o.period])[1] + (o.personal && isManager() ? ', with personal details' : '') + ' (' + how + ')'); }
+function aiCsv() {
+  const o = aiOpts(), rg = aiRange(o.period), rows = posExportRows(orders.filter(x => x.ts >= rg[0] && x.ts < rg[1]).sort((a, b) => a.ts - b.ts));
+  const cell = v => aiCell(typeof v === 'string' && /^[=+\-@]/.test(v) ? "'" + v : v);
+  const d = new Date(), name = 'pos-export-' + dayKey(d) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + '.csv';
+  downloadFile(name, '\ufeff' + [POS_COLS.join(',')].concat(rows.map(r => r.map(cell).join(','))).join('\r\n') + '\r\n', 'text/csv');
+  aiLog(o, 'POS CSV'); toast('Downloaded ' + rows.length + ' rows');
+}
 function aiDownload() { const o = aiOpts(), r = buildAIExport(o.period, o.personal); downloadFile(aiFileName(), r.text, 'text/plain'); aiLog(o, 'download'); toast('Downloaded. Upload it to your AI tool.'); }
 async function aiCopy() { const o = aiOpts(), r = buildAIExport(o.period, o.personal); const ok = await copyText(Promise.resolve(r.text)); aiLog(o, 'copy'); toast(ok ? 'Copied. Paste it into your AI chat.' : 'Could not copy. Use Download instead.'); }
 async function aiShare() {
@@ -6262,6 +6294,7 @@ const handlers = {
   /* data for AI */
   'ai-export': () => openAIExport(),
   'ai-go': () => aiDownload(),
+  'ai-csv': () => aiCsv(),
   'ai-copy': () => aiCopy(),
   'ai-share': () => aiShare(),
 
