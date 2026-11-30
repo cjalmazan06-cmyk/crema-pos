@@ -2705,7 +2705,7 @@ let settings = Object.assign({
   tagline: '', showPeso: false, anim: true, haptic: true, printLogo: true, numpad: null, idleLock: 15, deviceCode: '', lastBackup: 0, counters: {}, theme: 'light', sideCollapsed: false, taxRates: [], extraCats: [], catOrder: [], locCfg: {}
 }, loadedSettings);
 settings.tax = Object.assign({ enabled: false, rate: 12, inclusive: true }, settings.tax || {});
-settings.qr = Object.assign({ GCash: '', Maya: '' }, settings.qr || {});
+settings.qr = Object.assign({ GCash: '', Maya: '', Card: '' }, settings.qr || {});
 settings.pm = Object.assign({ Cash: true, GCash: true, Maya: true, Card: true, 'Gift Card': false }, settings.pm || {});
 settings.loyalty = Object.assign({ enabled: false, redeem: true, pesosPerPoint: 20, pesoPerPoint: 0.5 }, settings.loyalty || {});
 settings.alerts = Object.assign({ lowStock: true, voidReq: true, pinReq: true, shiftDiff: true }, settings.alerts || {});
@@ -2716,7 +2716,7 @@ if (settings.locations.indexOf(settings.location) < 0) settings.location = setti
 
 function normalizeSettings() {
   settings.tax = Object.assign({ enabled: false, rate: 12, inclusive: true }, settings.tax || {});
-  settings.qr = Object.assign({ GCash: '', Maya: '' }, settings.qr || {});
+  settings.qr = Object.assign({ GCash: '', Maya: '', Card: '' }, settings.qr || {});
   settings.pm = Object.assign({ Cash: true, GCash: true, Maya: true, Card: true, 'Gift Card': false }, settings.pm || {});
   settings.ot = Object.assign({ 'Dine-in': true, Takeout: true, Delivery: false }, settings.ot || {});
   settings.loyalty = Object.assign({ enabled: false, redeem: true, pesosPerPoint: 20, pesoPerPoint: 0.5 }, settings.loyalty || {});
@@ -2753,7 +2753,7 @@ if (!loadedSettings.v || loadedSettings.v < 6) {
 }
 
 let me = null;                                       /* the person signed in */
-const APP_VERSION = 'v29 · 29 Nov 2026';
+const APP_VERSION = 'v30 · 30 Nov 2026';
 let installEvt = null, wakeLock = null, wakePending = false;   /* phone install prompt and screen-awake state */
 const isManager = () => !!me && me.role === 'manager';
 /* Roles: what each kind of staff member can do */
@@ -3480,8 +3480,8 @@ function renderPayBlock() {
       '<div class="change" id="p-change-row"><span id="p-change-label">Change</span><b id="p-change"></b></div>';
   } else {
     if (pay.split) h += '<label class="f"><span>Amount (₱)</span><input id="p-amt" data-bind="amt" inputmode="decimal" value="' + esc(pay.amt) + '" placeholder="' + plain(f.remaining) + '"></label>';
-    if (settings.qr[m]) h += '<div class="qr"><img src="' + esc(settings.qr[m]) + '" alt="' + m + ' QR code"><p class="muted small">Customer scans this to pay</p></div>';
-    else if (m === 'GCash' || m === 'Maya') h += '<p class="muted small" style="margin-bottom:8px">Tip: add your ' + m + ' QR in Settings and it will show here.</p>';
+    if (settings.qr[m]) h += '<div class="qr"><img src="' + esc(settings.qr[m]) + '" alt="' + (m === 'Card' ? 'Bank' : m) + ' QR code"><p class="muted small">' + (m === 'Card' ? 'Customer scans this bank QR to pay' : 'Customer scans this to pay') + '</p></div>';
+    else if (m === 'GCash' || m === 'Maya' || m === 'Card') h += '<p class="muted small" style="margin-bottom:8px">Tip: add your ' + (m === 'Card' ? 'bank' : m) + ' QR in Settings and it will show here.</p>';
     h += '<label class="f"><span>Reference number (optional)</span><input data-bind="ref" value="' + esc(pay.ref) + '" placeholder="Last digits of the transaction"></label>' +
       '<label class="check"><input type="checkbox" data-bind="recv"' + (pay.recv ? ' checked' : '') + '> Payment received</label>';
   }
@@ -6257,7 +6257,8 @@ function renderSettings() {
   const taxRows = S.taxRates.map(t => '<div class="srow"><span><b>' + esc(t.name) + '</b> <span class="muted">' + t.rate + '%</span></span><button class="btn small" data-act="tr-edit" data-id="' + t.id + '">Edit</button></div>').join('');
   const discRows = discounts.map(d => '<div class="srow' + (d.active ? '' : ' off') + '"><div><b>' + esc(d.name) + '</b> <span class="muted small">' + (d.type === 'percent' ? d.value + '% off' : peso(d.value) + ' off') + (d.active ? '' : ' · Off') + '</span></div><button class="btn small" data-act="dc-edit" data-id="' + d.id + '">Edit</button></div>').join('');
   const locRows = S.locations.map(l => { const c = locCfg(l); return '<div class="srow"><span>' + esc(l) + (l === S.location ? ' <span class="muted small">(in use)</span>' : '') + (c.popup ? ' <span class="pill">Pop-up</span>' : '') + '</span><span class="btnrow"><button class="btn small" data-act="lc-edit" data-v="' + esc(l) + '">Set up</button>' + (l === S.location || S.locations.length < 2 ? '' : '<button class="btn small danger-o" data-act="loc-del" data-v="' + esc(l) + '">Remove</button>') + '</span></div>'; }).join('');
-  const qrRows = ['GCash', 'Maya'].map(m => '<div class="qrbox"><b>' + m + ' QR code</b>' + (S.qr[m] ? '<img class="qrimg" src="' + esc(S.qr[m]) + '" alt="' + m + ' QR">' : '<p class="muted small">Not set</p>') + '<div class="btnrow"><label class="btn small">' + (S.qr[m] ? 'Replace' : 'Upload') + '<input type="file" accept="image/*" data-qr="' + m + '" hidden></label>' + (S.qr[m] ? '<button class="btn small danger-o" data-act="qr-del" data-v="' + m + '">Remove</button>' : '') + '</div></div>').join('');
+  const QR_NAMES = { GCash: 'GCash QR code', Maya: 'Maya QR code', Card: 'Bank QR code (shown under Card)' };
+  const qrRows = ['GCash', 'Maya', 'Card'].map(m => '<div class="qrbox"><b>' + QR_NAMES[m] + '</b>' + (S.qr[m] ? '<img class="qrimg" src="' + esc(S.qr[m]) + '" alt="' + QR_NAMES[m] + '">' : '<p class="muted small">Not set</p>') + '<div class="btnrow"><label class="btn small">' + (S.qr[m] ? 'Replace' : 'Upload') + '<input type="file" accept="image/*" data-qr="' + m + '" hidden></label>' + (S.qr[m] ? '<button class="btn small danger-o" data-act="qr-del" data-v="' + m + '">Remove</button>' : '') + '</div></div>').join('');
   const url = appURL(), isFile = !/^https?:/.test(url);
   const ck = (path, on, label) => '<label class="check"><input type="checkbox" data-setting="' + path + '"' + (on ? ' checked' : '') + '> ' + label + '</label>';
   const jumps = [['Receipt', 'bx-receipt'], ['Tax and charges', 'bx-tax-and-charges'], ['Checkout options', 'bx-checkout-options'], ['Discounts', 'bx-discounts'], ['Expense categories', 'bx-expense-categories'], ['Loyalty', 'bx-loyalty-program'], ['Locations', 'bx-locations-and-pop-ups'], ['Shifts and security', 'bx-shifts-and-security'], ['Stock', 'bx-stock'], ['Targets', 'bx-targets'], ['Offline', 'bx-offline-use'], ['Share and devices', 'bx-share-and-devices'], ['Appearance', 'bx-appearance'], ['Data for AI', 'bx-data-for-ai'], ['Export names', 'bx-export-names'], ['Backup', 'bx-backup']];
@@ -6286,7 +6287,7 @@ function renderSettings() {
       ck('loyalty.enabled', S.loyalty.enabled, 'Customers earn loyalty points') + ck('loyalty.redeem', S.loyalty.redeem, 'Allow customers to use points at checkout') +
       '<div class="grid2"><label class="f"><span>Pesos spent for 1 point</span><input data-setting="loyalty.pesosPerPoint" data-num="1" inputmode="decimal" value="' + esc(S.loyalty.pesosPerPoint) + '"></label><label class="f"><span>Peso value of 1 point</span><input data-setting="loyalty.pesoPerPoint" data-num="1" inputmode="decimal" value="' + esc(S.loyalty.pesoPerPoint) + '"></label></div>',
       'Example: a customer earns 1 point for every ₱20 spent, and each point takes ₱0.50 off. Customers are saved by phone number at checkout.') +
-    box('Payment QR codes', qrRows, 'Shown to the customer when the cashier picks GCash or Maya.') +
+    box('Payment QR codes', qrRows, 'Shown to the customer when the cashier picks GCash, Maya or Card. Upload your bank’s QR (for example a QR Ph code) under Card.') +
     box('Shifts and security', ck('requireShift', S.requireShift, 'Require an open shift before taking payments') + '<label class="f" style="margin-top:6px"><span>Lock the screen after this many idle minutes (0 = never)</span><input data-setting="idleLock" data-num="1" inputmode="numeric" value="' + esc(S.idleLock) + '"></label>', 'Locking returns to the name and PIN screen. The order in progress is kept. After 5 wrong PIN tries, the keypad waits 30 seconds.') +
     box('Stock', ck('trackStock', S.trackStock, 'Track ingredient stock on this device (turn this off on staff devices)') + ck('rush', S.rush, 'Rush mode: keep selling even when an ingredient runs out'),
       'Use this on the owner’s device only. Staff devices (barista, cashier phones) can switch it off: they then record sales only, and have no Inventory tab or stock alerts. When the owner merges the sales files (Settings → Share and devices), the owner’s device works out the ingredients used from the sales and recipes, and lowers its own stock. Needs recipes (Inventory → Recipes &amp; costs). When an ingredient is short, the cashier is asked first, unless rush mode is on. Those sales are flagged under Transactions → Sold items.') +
