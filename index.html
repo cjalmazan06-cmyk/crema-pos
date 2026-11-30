@@ -738,9 +738,9 @@ body.dark .warn-box{background:#4A3416;color:#F0C98A}
 /* v25: button rows never run off the edge of a window */
 .actions{flex-wrap:wrap}
 .actions .btn{white-space:nowrap}
-.actions.ai-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px}
-.actions.ai-actions .btn{min-width:0;min-height:52px}
-.actions.ai-actions .btn.primary{grid-column:1/-1}
+.actions.ai-actions{display:flex;flex-wrap:wrap;gap:8px}
+.actions.ai-actions .btn{flex:1 1 96px;min-width:0;min-height:52px}
+.actions.ai-actions .btn.primary{flex:1 1 100%}
 .aicosts summary{cursor:pointer;font-weight:600;padding:6px 0}
 .tbl.s2 .tr{grid-template-columns:1fr auto}
 .air{max-width:900px}.air-title{margin:0 0 4px}
@@ -761,11 +761,30 @@ body.dark .warn-box{background:#4A3416;color:#F0C98A}
 .locbtn i{font-style:normal;color:var(--muted)}
 .locbtn.popup{background:#FBE9D2;border-color:#E9C58F}
 body.dark .locbtn.popup{background:#4A3416;border-color:#6B4A1C}
-@media (max-width:899px){.loc{display:none}.locbtn{display:flex;order:2}}
+@media (max-width:899px){.loc{display:none}.top{row-gap:8px}.locbtn{display:flex;order:6;flex:1 0 100%;width:100%;margin:0}}
 .loclist{display:grid;gap:8px}
 .locopt{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:60px;padding:10px 14px;border:1px solid var(--line);border-radius:14px;background:var(--surface);text-align:left;width:100%}
 .locopt b{display:block}
 .locopt.on{border-color:var(--brand);box-shadow:inset 0 0 0 1px var(--brand)}
+
+/* v32: page headers wrap instead of squeezing the title (phones) */
+.page-head{flex-wrap:wrap;gap:8px 12px}
+.page-head .btnrow{flex:0 1 auto;justify-content:flex-end;min-width:0}
+@media (max-width:899px){.page-head .btnrow{justify-content:flex-start;width:100%}.page-head .btnrow .btn{flex:1 1 auto}}
+
+/* v32: phone top bar stays on two short rows, even with a long name or the Offline pill */
+.user .uname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:899px){
+  .uactions{display:contents}
+  .brandrow{order:1}
+  .top #bell{order:2;margin-left:0;flex:none}
+  .top #user{order:3;margin-left:0;flex:1 1 0;min-width:0;max-width:none}
+  .top #net{order:7;flex:1 0 100%;text-align:center;padding:5px 10px;border-radius:10px;font-size:13px}
+}
+@media (max-width:420px){.user small{display:none}.bellbtn{padding:9px 12px}}
+
+/* v32: toasts use the whole width they need (they were squeezed into half the screen) */
+#toast{width:max-content;max-width:calc(100vw - 32px);text-align:center;line-height:1.35;border-radius:22px}
 </style>
 </head>
 <body>
@@ -2529,7 +2548,7 @@ function downloadCSV(name, rows) {
 const KEY = {
   menu: 'crema.menu.v1', orders: 'crema.orders.v1', settings: 'crema.settings.v1',
   staff: 'crema.staff.v1', discounts: 'crema.discounts.v1', mods: 'crema.mods.v1',
-  shifts: 'crema.shifts.v1', expenses: 'crema.expenses.v1', log: 'crema.log.v1', parked: 'crema.parked.v1', aireports: 'crema.aireports.v1',
+  shifts: 'crema.shifts.v1', expenses: 'crema.expenses.v1', log: 'crema.log.v1', parked: 'crema.parked.v1', aireports: 'crema.aireports.v1', locmenus: 'crema.locmenus.v1',
   ingredients: 'crema.ingredients.v1', stocklog: 'crema.stocklog.v1',
   modgroups: 'crema.modgroups.v1', customers: 'crema.customers.v1', giftcards: 'crema.giftcards.v1', timeclock: 'crema.timeclock.v1', notifs: 'crema.notifs.v1'
 };
@@ -2680,7 +2699,15 @@ function defaultDiscounts() {
 }
 
 const loadedSettings = load(KEY.settings, {});
-let menu = load(KEY.menu, null) || defaultMenuGrouped();
+let menu = load(KEY.menu, null) || defaultMenuGrouped();   /* always the menu of the place you are working in */
+let baseMenu = menu;                       /* the menu shared by every place that has no menu of its own */
+let locMenus = load(KEY.locmenus, {});     /* places with their own, independent menu: { place name: [items] } */
+if (!locMenus || typeof locMenus !== 'object' || Array.isArray(locMenus)) locMenus = {};
+Object.keys(locMenus).forEach(k => { if (!Array.isArray(locMenus[k])) delete locMenus[k]; });
+const menuFor = loc => locMenus[loc] || baseMenu;
+const allMenus = () => [baseMenu].concat(Object.keys(locMenus).map(k => locMenus[k]));
+const allItems = () => allMenus().reduce((a, m) => a.concat(m), []);
+function activateMenu() { menu = menuFor(settings.location); }
 let orders = load(KEY.orders, []);
 let staff = load(KEY.staff, []);
 let discounts = load(KEY.discounts, null) || defaultDiscounts();
@@ -2744,7 +2771,9 @@ function normalizeSettings() {
   if (settings.locations.indexOf(settings.location) < 0) settings.location = settings.locations[0];
 }
 normalizeSettings();
-const saveMenu = () => save(KEY.menu, menu);
+activateMenu();
+const saveMenus = () => { save(KEY.menu, baseMenu); save(KEY.locmenus, locMenus); };
+const saveMenu = () => { if (locMenus[settings.location]) locMenus[settings.location] = menu; else baseMenu = menu; saveMenus(); };
 const saveOrders = () => save(KEY.orders, orders);
 const saveSettings = () => save(KEY.settings, settings);
 const saveStaff = () => save(KEY.staff, staff);
@@ -2769,7 +2798,7 @@ if (!loadedSettings.v || loadedSettings.v < 6) {
 }
 
 let me = null;                                       /* the person signed in */
-const APP_VERSION = 'v31 · 30 Nov 2026';
+const APP_VERSION = 'v33 · 30 Nov 2026';
 let installEvt = null, wakeLock = null, wakePending = false;   /* phone install prompt and screen-awake state */
 const isManager = () => !!me && me.role === 'manager';
 /* Roles: what each kind of staff member can do */
@@ -2849,8 +2878,13 @@ function openParked() {
     '</div><div class="actions"><button class="btn" data-act="close">Close</button></div>');
 }
 
+function catCfgOf(loc) {
+  if (locMenus[loc]) { settings.locCfg = settings.locCfg || {}; const c = settings.locCfg[loc] = settings.locCfg[loc] || {}; c.extraCats = c.extraCats || []; c.catOrder = c.catOrder || []; return c; }
+  return settings;
+}
+const catCfg = () => catCfgOf(settings.location);
 const categories = () => {
-  const all = menu.map(i => i.category).concat(settings.extraCats || []).filter((c, i, a) => a.indexOf(c) === i), ord = settings.catOrder || [];
+  const all = menu.map(i => i.category).concat(catCfg().extraCats || []).filter((c, i, a) => a.indexOf(c) === i), ord = catCfg().catOrder || [];
   return all.sort((a, b) => { const x = ord.indexOf(a), y = ord.indexOf(b); return (x < 0 ? 999 : x) - (y < 0 ? 999 : y); });
 };
 const orderPayments = o => o.payments || [{ method: o.method, amount: o.total, tendered: o.tendered, change: o.change, ref: o.payRef }];
@@ -3070,9 +3104,10 @@ function renderUser() {
   const u = $('#user');
   if (!me) { u.hidden = true; return; }
   u.hidden = false;
-  u.innerHTML = avatarHTML(me, 'sm') + '<span>' + esc(me.name) + '</span><small>Menu</small>';
+  u.innerHTML = avatarHTML(me, 'sm') + '<span class="uname">' + esc(me.name) + '</span><small>Menu</small>';
 }
 function renderLoc() {
+  activateMenu();
   $('#loc').innerHTML = settings.locations.map(l =>
     '<option' + (l === settings.location ? ' selected' : '') + '>' + esc(l) + '</option>').join('') +
     '<option value="__new">+ Add pop-up event…</option>';
@@ -3082,7 +3117,10 @@ function renderLoc() {
   if (lb) lb.classList.toggle('popup', pop);
 }
 function openNewEventModal() {
+  const cur = settings.location;
   openModal('<h2>New pop-up event</h2><label class="f"><span>Event name</span><input id="ev-name" data-focus autocomplete="off" placeholder="e.g. Night Market, Dec 20"></label>' +
+    '<label class="f"><span>Menu for this event</span><select id="ev-menu"><option value="copy">Own copy of the ' + esc(cur) + ' menu</option><option value="share">Same menu as ' + esc(cur) + ' (shared)</option></select></label>' +
+    '<p class="muted small" style="margin:-4px 0 8px">With its own menu you can add, remove or reprice items for the event without changing any other place.</p>' +
     '<div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="ev-save">Add event</button></div>');
 }
 function openLocationPicker() {
@@ -3265,8 +3303,8 @@ function renderCart() {
 const taxRateFor = item => { const t = item.taxId && settings.taxRates.find(x => x.id === item.taxId); return t ? t.rate : null; };
 function itemRecipeFor(item, label) { return (item.recipe || []).map(r => ({ ing: r.ing, qty: Number(r.q && r.q[label]) || 0 })).filter(r => r.qty > 0); }
 function recipeCost(rows) { return sum(rows, r => { const g = ingById(r.ing); return g ? g.cost * r.qty : 0; }); }
-function lineUsage(l) {
-  const u = {}, it = menu.find(x => x.id === l.itemId);
+function lineUsage(l, loc) {
+  const u = {}, it = (loc ? menuFor(loc) : menu).find(x => x.id === l.itemId);
   if (it) itemRecipeFor(it, l.label).forEach(r => { u[r.ing] = (u[r.ing] || 0) + r.qty * l.qty; });
   (l.mods || []).forEach(m => { const md = mods.find(x => x.id === m.id); if (md && md.recipe) md.recipe.forEach(r => { u[r.ing] = (u[r.ing] || 0) + (Number(r.qty) || 0) * (m.qty || 1) * l.qty; }); });
   return u;
@@ -4105,7 +4143,7 @@ function saveDiscount(id) {
 /* ---- backup ---- */
 function backupBuild() {
   settings.lastBackup = Date.now(); saveSettings();
-  const data = { app: 'crema-pos', version: 4, exportedAt: new Date().toISOString(), menu: menu, orders: orders, settings: settings, staff: staff, discounts: discounts, mods: mods, shifts: shifts, expenses: expenses, log: actlog, ingredients: ingredients, stocklog: stocklog, modgroups: modGroups, customers: customers, giftcards: giftcards, timeclock: timeclock, notifs: notifs, aireports: aireports };
+  const data = { app: 'crema-pos', version: 4, exportedAt: new Date().toISOString(), menu: baseMenu, orders: orders, settings: settings, staff: staff, discounts: discounts, mods: mods, shifts: shifts, expenses: expenses, log: actlog, ingredients: ingredients, stocklog: stocklog, modgroups: modGroups, customers: customers, giftcards: giftcards, timeclock: timeclock, notifs: notifs, aireports: aireports, locmenus: locMenus };
   return { name: 'crema-pos-backup-' + dayKey() + '.txt', text: JSON.stringify(data, null, 2) };
 }
 function exportBackup() {
@@ -4129,10 +4167,11 @@ function importBackup(file, fresh) {
     const ok = d && d.app === 'crema-pos' && Array.isArray(d.menu) && Array.isArray(d.orders) && d.settings && Array.isArray(d.settings.locations);
     if (!ok) { toast('That file is not a Crema POS backup'); return; }
     if (!fresh && !(await confirmBox('Replace the current menu, orders and settings with this backup?', 'Replace', true))) return;
-    menu = cleanList(d.menu, i => Array.isArray(i.prices));
+    baseMenu = menu = cleanList(d.menu, i => Array.isArray(i.prices));
+    locMenus = {}; if (d.locmenus && typeof d.locmenus === 'object') Object.keys(d.locmenus).forEach(k => { if (Array.isArray(d.locmenus[k])) locMenus[k] = cleanList(d.locmenus[k], i => Array.isArray(i.prices)); });
     orders = cleanList(d.orders, o => Array.isArray(o.lines));
     settings = Object.assign(settings, d.settings);
-    normalizeSettings();
+    normalizeSettings(); activateMenu();
     if (fresh) settings.deviceCode = '';
     const st = cleanList(d.staff); if (st.some(s => s.role === 'manager' && s.active)) staff = st;
     if (fresh && !staff.some(s => s.active && s.role === 'manager')) { toast('That backup has no owner account'); return; }
@@ -4150,7 +4189,7 @@ function importBackup(file, fresh) {
     if (Array.isArray(d.timeclock)) timeclock = cleanList(d.timeclock);
     if (Array.isArray(d.notifs)) notifs = cleanList(d.notifs);
     if (Array.isArray(d.aireports)) aireports = cleanList(d.aireports).filter(r => typeof r.raw === 'string');
-    applyFamilies(menu); settings.v = 6;
+    allMenus().forEach(m => applyFamilies(m)); settings.v = 6;
     saveMenu(); saveOrders(); saveSettings(); saveStaff(); saveDiscounts(); saveMods(); saveShifts(); saveExpenses(); save(KEY.log, actlog); saveIngredients(); saveStocklog(); saveCustomers(); saveGiftcards(); saveTimeclock(); save(KEY.notifs, notifs); saveAIReports();
     ui.tx.loc = settings.location;
     me = me ? (staff.find(s => s.id === me.id && s.active) || null) : null;
@@ -4172,7 +4211,7 @@ const n2 = v => Math.round(v * 100) / 100;
 const ingStatus = g => g.stock <= 0 ? 'out' : (g.stock <= g.par ? 'low' : 'ok');
 const STATUS_TEXT = { ok: 'OK', low: 'Low', out: 'Out' };
 const STATUS_PILL = { ok: 'ok', low: 'warn', out: 'bad' };
-const ingUsed = id => menu.some(i => (i.recipe || []).some(r => r.ing === id)) || mods.some(m => (m.recipe || []).some(r => r.ing === id));
+const ingUsed = id => allItems().some(i => (i.recipe || []).some(r => r.ing === id)) || mods.some(m => (m.recipe || []).some(r => r.ing === id));
 const hasRecipe = it => !!(it.recipe && it.recipe.length);
 const marginOf = (price, cost) => price > 0 ? (price - cost) / price * 100 : 0;
 
@@ -4256,7 +4295,7 @@ function costBadge(label, price, cost) {
   return '<span class="pill ' + (bad ? 'bad' : 'ok') + '">' + (label ? esc(label) + ' ' : '') + 'cost ' + money4(n2(cost)) + ' · ' + m.toFixed(0) + '%</span>';
 }
 function invRecipesHTML() {
-  const withR = menu.filter(hasRecipe).length;
+  const withR = menu.filter(hasRecipe).length, placeNote = settings.locations.length > 1 ? '<p class="muted small" style="margin:6px 0 4px">Showing the menu and recipes for <b>' + esc(settings.location) + '</b>. Change place from the top of the screen.</p>' : '';
   const groups = categories().map(c => '<h3>' + esc(c) + '</h3><div class="mlist">' + menu.filter(i => i.category === c).map(i =>
     '<div class="mrow"><div class="m-name"><b>' + esc(i.name) + '</b></div><div class="m-prices">' +
     (hasRecipe(i) ? i.prices.map(p => { const rows = itemRecipeFor(i, p.label); return rows.length ? costBadge(p.label, p.price, recipeCost(rows)) : '<span class="pill">' + esc(p.label || 'Price') + ' —</span>'; }).join('') : '<span class="pill warn">No recipe</span>') + '</div>' +
@@ -4264,7 +4303,7 @@ function invRecipesHTML() {
   const modRows = mods.length ? '<h3>Add-ons</h3><div class="mlist">' + mods.map(m =>
     '<div class="mrow"><div class="m-name"><b>' + esc(m.name) + '</b><div class="muted small">' + esc((modGroups.find(g => g.id === m.group) || { name: '' }).name) + '</div></div><div class="m-prices">' + ((m.recipe || []).length ? '<span class="pill ok">cost ' + money4(n2(recipeCost((m.recipe || []).map(r => ({ ing: r.ing, qty: Number(r.qty) || 0 }))))) + (m.price ? ' · adds ' + peso(m.price) : '') + '</span>' : '<span class="pill">No recipe</span>') + '</div>' +
     '<div class="m-actions"><button class="btn small" data-act="rc-edit" data-kind="mod" data-id="' + m.id + '">' + ((m.recipe || []).length ? 'Edit recipe' : 'Add recipe') + '</button></div></div>').join('') + '</div>' : '';
-  return '<p class="muted small" style="margin:6px 0 4px">A recipe says how much of each ingredient one drink uses. Each sale then lowers your stock and records its cost, which gives you true profit. ' + withR + ' of ' + menu.length + ' items have a recipe. Green means the margin is above your ' + settings.targets.lowMargin + '% minimum.</p>' + groups + modRows;
+  return placeNote + '<p class="muted small" style="margin:6px 0 4px">A recipe says how much of each ingredient one drink uses. Each sale then lowers your stock and records its cost, which gives you true profit. ' + withR + ' of ' + menu.length + ' items have a recipe. Green means the margin is above your ' + settings.targets.lowMargin + '% minimum.</p>' + groups + modRows;
 }
 
 /* ---- ingredient add / edit ---- */
@@ -4497,7 +4536,7 @@ const DOW3 = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const hourText = h => (h % 12 || 12) + (h < 12 ? ' AM' : ' PM');
 const parseDay = s => { const p = (s || dayKey()).split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]).getTime(); };
 const shortPeso = n => n >= 1000 ? '₱' + (Math.round(n / 100) / 10) + 'k' : '₱' + Math.round(n);
-const catOfName = name => { const i = menu.find(x => x.name === name); return i ? i.category : 'Other'; };
+const catOfName = name => { const i = allItems().find(x => x.name === name); return i ? i.category : 'Other'; };
 const AN_PERIODS = [['today', 'Today'], ['yesterday', 'Yesterday'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['90d', 'Last 90 days'], ['month', 'This month'], ['lastmonth', 'Last month'], ['custom', 'Custom range…']];
 
 function anRange() {
@@ -4719,7 +4758,7 @@ function renderAnalytics() {
   const catRows = Object.keys(cur.cats).map(c => ({ label: c, v: cur.cats[c], extra: catTot ? (cur.cats[c] / catTot * 100).toFixed(0) + '%' : '' })).sort((a, b) => b.v - a.v);
   const sorted = cur.prods.slice().sort((a, b) => f.sort === 'units' ? b.units - a.units : f.sort === 'margin' ? (b.margin === null ? -1 : b.margin) - (a.margin === null ? -1 : a.margin) : b.rev - a.rev).slice(0, 10);
   const soldIds = {}; cur.prods.forEach(p => { if (p.id) soldIds[p.id] = 1; });
-  const unsold = menu.filter(i => !soldIds[i.id] && !i.soldOut);
+  const unsold = (f.loc === '__all' ? allItems().filter((i, k, a) => a.findIndex(y => y.id === i.id && y.name === i.name) === k) : menuFor(f.loc)).filter(i => !soldIds[i.id] && !i.soldOut);
   const prodTable = '<div class="chips wrap" style="margin-bottom:8px">' + [['rev', 'By sales'], ['units', 'By units'], ['margin', 'By margin']].map(s => '<button class="chip' + (f.sort === s[0] ? ' on' : '') + '" data-act="an-sort" data-v="' + s[0] + '">' + s[1] + '</button>').join('') + '</div>' +
     (sorted.length ? '<div class="tbl"><div class="tr th"><span>Item</span><span>Sold</span><span>Sales</span><span>Margin</span></div>' + sorted.map(p => '<div class="tr"><span>' + esc(p.name) + '</span><span>' + p.units + '</span><span>' + peso(p.rev) + '</span><span>' + (p.margin === null ? '<span class="muted">—</span>' : '<span class="pill ' + (p.margin < Number(settings.targets.lowMargin) ? 'bad' : 'ok') + '">' + p.margin.toFixed(0) + '%</span>') + '</span></div>').join('') + '</div>' : '<p class="muted small">No items sold in this period.</p>') +
     (unsold.length && cur.orders ? '<p class="muted small" style="margin-top:10px"><b>Not sold at all (' + unsold.length + '):</b> ' + esc(unsold.slice(0, 8).map(i => i.name).join(', ')) + (unsold.length > 8 ? '…' : '') + '</p>' : '');
@@ -4798,7 +4837,7 @@ function usageRowsFor(cur, rg) {
 function ingredientsUsedHTML(cur, rg, f) {
   const rows = usageRowsFor(cur, rg), track = settings.trackStock !== false;
   let noRecipe = 0;
-  orders.filter(o => o.ts >= rg.a && o.ts < rg.b && !isVoid(o) && (f.loc === '__all' || o.location === f.loc)).forEach(o => (o.lines || []).forEach(l => { if (!Object.keys(lineUsage(l)).length) noRecipe += l.qty; }));
+  orders.filter(o => o.ts >= rg.a && o.ts < rg.b && !isVoid(o) && (f.loc === '__all' || o.location === f.loc)).forEach(o => (o.lines || []).forEach(l => { if (!Object.keys(lineUsage(l, o.location)).length) noRecipe += l.qty; }));
   const left = r => r.left === null || !track ? '—' : (r.left >= 99 ? '99+' : '<span class="pill ' + (r.left < 3 ? 'warn' : '') + '">' + r.left.toFixed(1) + '</span>');
   return '<b class="small" style="display:block;margin-top:12px">Ingredients used (worked out from sales and recipes)</b>' +
     (rows.length ? '<div class="tbl s5"><div class="tr th"><span>Ingredient</span><span>Used</span><span>Cost</span><span>In stock</span><span>Days left</span></div>' +
@@ -5273,8 +5312,10 @@ function openLocConfig(l) {
     '<label class="f"><span>Notes</span><input id="lc-notes" value="' + esc(c.notes || '') + '" autocomplete="off" placeholder="e.g. Booth 12, bring extra cups"></label>' +
     '<h3 class="bh" style="margin-top:12px">Who works here</h3><p class="muted small">Tick staff to limit who can take payments at this location. Leave all unticked to allow everyone. Managers can always sell.</p>' +
     staff.filter(s => s.active && s.role !== 'manager').map(s => '<label class="check"><input type="checkbox" class="lc-staff" value="' + s.id + '"' + (st.indexOf(s.id) >= 0 ? ' checked' : '') + '> ' + esc(s.name) + '</label>').join('') +
-    '<h3 class="bh" style="margin-top:12px">Menu and prices here</h3><p class="muted small">Untick an item to hide it at this location. Type a price to override it (blank uses the normal price).</p>' +
-    '<div class="lcm">' + menu.map(i => '<div class="lcrow"><label class="check" style="margin:0"><input type="checkbox" class="lc-item" value="' + i.id + '"' + (hidden.indexOf(i.id) < 0 ? ' checked' : '') + '> ' + esc(i.name) + '</label><div class="lcp">' +
+    (locMenus[l]
+      ? '<h3 class="bh" style="margin-top:12px">Menu</h3><p class="muted small" style="margin-bottom:8px">This place has its own menu. Edit its items, prices and categories in the Menu tab while this place is selected at the top of the screen.</p><button class="btn small" data-act="menu-scope" data-v="' + esc(l) + '">Menu options…</button>'
+      : '<h3 class="bh" style="margin-top:12px">Menu and prices here</h3><p class="muted small" style="margin-bottom:8px">This place uses the shared menu. Untick an item to hide it here, or type a price to override it (blank uses the normal price). To change items without affecting other places, give it its own menu.</p><button class="btn small" data-act="menu-scope" data-v="' + esc(l) + '" style="margin-bottom:8px">Give this place its own menu</button>') +
+    '<div class="lcm">' + (locMenus[l] ? [] : menuFor(l)).map(i => '<div class="lcrow"><label class="check" style="margin:0"><input type="checkbox" class="lc-item" value="' + i.id + '"' + (hidden.indexOf(i.id) < 0 ? ' checked' : '') + '> ' + esc(i.name) + '</label><div class="lcp">' +
       i.prices.map(p => '<input class="lc-price" data-id="' + i.id + '" data-l="' + esc(p.label) + '" inputmode="decimal" placeholder="' + (p.label ? esc(p.label) + ' ' : '') + plain(p.price) + '" value="' + esc(pr[i.id] && pr[i.id][p.label] != null ? pr[i.id][p.label] : '') + '">').join('') + '</div></div>').join('') + '</div>' +
     '<div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="lc-save" data-v="' + esc(l) + '">Save</button></div>', { wide: true });
 }
@@ -5283,7 +5324,7 @@ function saveLocConfig(l) {
   const prices = {};
   $$('.lc-price').forEach(i => { const v = i.value.trim(); if (v === '') return; const n = num(v); if (isNaN(n) || n < 0) return; (prices[i.dataset.id] = prices[i.dataset.id] || {})[i.dataset.l] = n; });
   settings.locCfg = settings.locCfg || {};
-  settings.locCfg[l] = { popup: $('#lc-popup').checked, start: $('#lc-start').value, end: $('#lc-end').value, notes: $('#lc-notes').value.trim(), staff: $$('.lc-staff').filter(c => c.checked).map(c => c.value), hidden: hidden, prices: prices };
+  settings.locCfg[l] = Object.assign({}, settings.locCfg[l] || {}, { popup: $('#lc-popup').checked, start: $('#lc-start').value, end: $('#lc-end').value, notes: $('#lc-notes').value.trim(), staff: $$('.lc-staff').filter(c => c.checked).map(c => c.value), hidden: hidden, prices: prices });
   saveSettings(); logAct('Location set up', l + ' (' + hidden.length + ' hidden, ' + Object.keys(prices).length + ' price overrides)');
   closeModal(); renderSettings(); toast('Location saved');
 }
@@ -5291,13 +5332,53 @@ function saveLocConfig(l) {
 /* =====================================================================
    22. MENU SCREEN: items (with cost and sales), add-ons, categories
    ===================================================================== */
-const soldToday = it => { const t = dayKey(); let n = 0; orders.forEach(o => { if (o.date === t && !isVoid(o)) o.lines.forEach(l => { if ((l.itemId && l.itemId === it.id) || (!l.itemId && l.name === it.name)) n += l.qty; }); }); return n; };
+const soldToday = it => { const t = dayKey(); let n = 0; orders.forEach(o => { if (o.date === t && o.location === settings.location && !isVoid(o)) o.lines.forEach(l => { if ((l.itemId && l.itemId === it.id) || (!l.itemId && l.name === it.name)) n += l.qty; }); }); return n; };
+
+/* ---------- A menu for each place ---------- */
+function giveOwnMenu(loc, src) {
+  src = src || loc;
+  const c = locCfg(src), hid = c.hidden || [], pr = c.prices || {}, sc = catCfgOf(src);
+  const copy = JSON.parse(JSON.stringify(menuFor(src))).filter(i => hid.indexOf(i.id) < 0).map(i => {
+    const o = pr[i.id]; if (o) i.prices = i.prices.map(p => (o[p.label] != null && o[p.label] !== '' ? Object.assign({}, p, { price: Number(o[p.label]) }) : p)); return i; });
+  const extra = (sc.extraCats || []).slice(), order = (sc.catOrder || []).slice();
+  locMenus[loc] = copy;
+  settings.locCfg = settings.locCfg || {};
+  settings.locCfg[loc] = Object.assign({}, settings.locCfg[loc] || {}, { hidden: [], prices: {}, extraCats: extra, catOrder: order });
+  saveMenus(); saveSettings(); logAct('Menu made independent', loc + (src !== loc ? ' (copied from ' + src + ')' : ''));
+  activateMenu(); if (ui.tab === 'menu') renderMenuView();
+}
+function useSharedMenu(loc) {
+  delete locMenus[loc];
+  if (settings.locCfg && settings.locCfg[loc]) { delete settings.locCfg[loc].extraCats; delete settings.locCfg[loc].catOrder; }
+  saveMenus(); saveSettings(); logAct('Menu set back to the shared menu', loc);
+  activateMenu(); if (ui.tab === 'menu') renderMenuView();
+}
+function menuBannerHTML() {
+  if (settings.locations.length < 2) return '';
+  const l = settings.location, own = !!locMenus[l], sharing = settings.locations.filter(x => x !== l && !locMenus[x]);
+  return '<div class="box" style="margin-bottom:10px;padding:10px 12px"><div class="muted small">You are editing the menu for</div><b>' + esc(l) + '</b> ' + (own ? '<span class="pill ok">Own menu</span>' : '<span class="pill warn">Shared menu</span>') +
+    '<div class="muted small" style="margin:4px 0 8px">' + (own ? 'Changes here do not affect any other place.' : (sharing.length ? 'Changes here also change: ' + esc(sharing.join(', ')) + '.' : 'No other place uses this menu.')) + '</div>' +
+    '<div class="btnrow"><button class="btn small" data-act="loc-open">Change place</button><button class="btn small" data-act="menu-scope" data-v="' + esc(l) + '">' + (own ? 'Menu options' : 'Give this place its own menu') + '</button></div></div>';
+}
+function openMenuScope(loc) {
+  loc = loc || settings.location;
+  const own = !!locMenus[loc], others = settings.locations.filter(x => x !== loc), sharing = others.filter(x => !locMenus[x]);
+  openModal('<h2>Menu for ' + esc(loc) + '</h2>' + (own
+    ? '<p class="muted small" style="margin-bottom:10px">This place has its own menu. Editing it does not change any other place.</p>' +
+      (others.length ? '<b class="small">Copy another place’s menu here</b><p class="muted small" style="margin-bottom:6px">This replaces the menu at ' + esc(loc) + ' with a copy.</p><div class="loclist">' + others.map(o => '<button class="locopt" data-act="menu-copy" data-v="' + esc(loc) + '" data-src="' + esc(o) + '"><span><b>' + esc(o) + '</b></span></button>').join('') + '</div>' : '') +
+      '<button class="btn danger-o" data-act="menu-shared" data-v="' + esc(loc) + '" style="margin-top:12px;width:100%">Delete this menu and use the shared menu again</button>'
+    : '<p class="muted small" style="margin-bottom:10px">' + esc(loc) + ' uses the shared menu' + (sharing.length ? ', also used by ' + esc(sharing.join(', ')) : '') + '. Any change to items, prices or categories changes all of them.</p>' +
+      '<button class="btn primary" data-act="menu-own" data-v="' + esc(loc) + '" style="width:100%">Give ' + esc(loc) + ' its own menu</button>' +
+      '<p class="muted small" style="margin-top:8px">This copies the shared menu, with this place’s hidden items and special prices already applied. After that, changes here and at other places never affect each other.</p>') +
+    '<div class="actions"><button class="btn" data-act="close">Close</button></div>');
+}
+
 function renderMenuView() {
   const tabs = '<div class="tabs2">' + [['items', 'Items'], ['mods', 'Add-ons &amp; options'], ['cats', 'Categories']].map(t => '<button data-act="menu-tab" data-v="' + t[0] + '" class="' + (ui.menuTab === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>';
   if (ui.menuTab === 'mods') { renderModsTab(tabs); return; }
   if (ui.menuTab === 'cats') {
     const cats = categories();
-    $('#view').innerHTML = '<div class="page"><div class="page-head"><h2>Menu</h2></div>' + tabs +
+    $('#view').innerHTML = '<div class="page"><div class="page-head"><h2>Menu</h2></div>' + tabs + menuBannerHTML() +
       '<p class="muted small" style="margin-bottom:8px">Categories are the buttons across the top of the order screen. Use the arrows to change their order.</p>' +
       (cats.length ? '<div class="mlist">' + cats.map((c, i) => { const n = menu.filter(x => x.category === c).length; return '<div class="srow"><div><b>' + esc(c) + '</b> <span class="muted small">' + n + ' item' + (n === 1 ? '' : 's') + '</span></div><div class="btnrow"><button class="btn small" data-act="cat-up" data-v="' + esc(c) + '"' + (i === 0 ? ' disabled' : '') + ' aria-label="Move up">↑</button><button class="btn small" data-act="cat-down" data-v="' + esc(c) + '"' + (i === cats.length - 1 ? ' disabled' : '') + ' aria-label="Move down">↓</button><button class="btn small" data-act="cat-rename" data-v="' + esc(c) + '">Rename</button><button class="btn small danger-o" data-act="cat-del" data-v="' + esc(c) + '"' + (n ? ' disabled' : '') + '>Remove</button></div></div>'; }).join('') + '</div>' : '<p class="empty">No categories yet.</p>') +
       '<div class="addrow"><input id="cat-new" placeholder="New category name" autocomplete="off"><button class="btn" data-act="cat-add">Add category</button></div></div>';
@@ -5312,12 +5393,12 @@ function renderMenuView() {
         '<div class="m-actions"><button class="btn small" data-act="item-toggle" data-id="' + i.id + '">' + (i.soldOut ? 'Mark available' : 'Mark sold out') + '</button><button class="btn small" data-act="item-edit" data-id="' + i.id + '">Edit</button><button class="btn small danger-o" data-act="item-del" data-id="' + i.id + '">Remove</button></div></div>';
     }).join('') : '<p class="empty" style="margin:0">No items in this category yet.</p>') + '</div>';
   }).join('');
-  $('#view').innerHTML = '<div class="page"><div class="page-head"><h2>Menu</h2><div class="btnrow"><label class="btn">Import CSV<input type="file" id="imp-menu" accept=".csv,text/csv" hidden></label><button class="btn" data-act="menu-tpl">Template</button><button class="btn" data-act="menu-csv">Export CSV</button><button class="btn primary" data-act="item-new">Add item</button></div></div>' + tabs +
+  $('#view').innerHTML = '<div class="page"><div class="page-head"><h2>Menu</h2><div class="btnrow"><label class="btn">Import CSV<input type="file" id="imp-menu" accept=".csv,text/csv" hidden></label><button class="btn" data-act="menu-tpl">Template</button><button class="btn" data-act="menu-csv">Export CSV</button><button class="btn primary" data-act="item-new">Add item</button></div></div>' + tabs + menuBannerHTML() +
     '<p class="muted small">Green or red tags show the margin after ingredient cost for items that have a recipe.</p>' + (body || '<p class="empty">No items yet. Tap “Add item” to create your first one.</p>') + '</div>';
 }
 function renderModsTab(tabs) {
   $('#view').innerHTML = '<div class="page"><div class="page-head"><h2>Menu</h2><button class="btn primary" data-act="mg-new">New add-on group</button></div>' + tabs +
-    '<p class="muted small" style="margin-bottom:10px">Add-ons are organized in groups, such as Flavor syrup, Espresso shot, and Toppings. Each group chooses which menu categories it appears on and how it is picked. Cashiers see the groups under “Modifications” on an order line. Groups marked one-tap also show as buttons right on the order line.</p>' +
+    '<p class="muted small" style="margin-bottom:10px">Add-ons are shared by every place. Add-ons are organized in groups, such as Flavor syrup, Espresso shot, and Toppings. Each group chooses which menu categories it appears on and how it is picked. Cashiers see the groups under “Modifications” on an order line. Groups marked one-tap also show as buttons right on the order line.</p>' +
     (modGroups.length ? modGroups.map(g => {
       const ms = mods.filter(m => m.group === g.id);
       return '<div class="mg"><div class="mg-h"><div><b class="mg-t">' + esc(g.name) + '</b> <span class="pill">' + GROUP_HINT[g.type] + (g.type === 'count' ? ' (up to ' + (g.max || 4) + ')' : '') + '</span>' + (g.required ? ' <span class="pill warn">Required</span>' : '') + (g.ask ? ' <span class="pill">Asked automatically</span>' : '') + (g.quick ? ' <span class="pill">One-tap on the order</span>' : '') +
@@ -5440,7 +5521,7 @@ function saveItem(id) {
 function categoryAdd(name) {
   name = (name || '').trim(); if (!name) return;
   if (categories().some(c => c.toLowerCase() === name.toLowerCase())) { toast('That category already exists'); return; }
-  settings.extraCats.push(name); saveSettings(); logAct('Category added', name); renderMenuView();
+  catCfg().extraCats.push(name); saveSettings(); logAct('Category added', name); renderMenuView();
 }
 function categoryRename(old, nw) {
   nw = (nw || '').trim(); if (!nw || nw === old) return;
@@ -5448,17 +5529,17 @@ function categoryRename(old, nw) {
   menu.forEach(i => { if (i.category === old) i.category = nw; });
   mods.forEach(m => { m.cats = (m.cats || []).map(c => c === old ? nw : c); });
   modGroups.forEach(g => { g.cats = g.cats.map(c => c === old ? nw : c); }); saveModGroups();
-  settings.extraCats = settings.extraCats.map(c => c === old ? nw : c); settings.catOrder = (settings.catOrder || []).map(c => c === old ? nw : c);
+  catCfg().extraCats = catCfg().extraCats.map(c => c === old ? nw : c); catCfg().catOrder = (catCfg().catOrder || []).map(c => c === old ? nw : c);
   if (ui.cat === old) ui.cat = nw;
   saveMenu(); saveMods(); saveSettings(); logAct('Category renamed', old + ' → ' + nw); renderMenuView();
 }
 function categoryMove(name, dir) {
   const list = categories(), i = list.indexOf(name), j = i + dir; if (i < 0 || j < 0 || j >= list.length) return;
-  list.splice(j, 0, list.splice(i, 1)[0]); settings.catOrder = list; saveSettings(); renderMenuView();
+  list.splice(j, 0, list.splice(i, 1)[0]); catCfg().catOrder = list; saveSettings(); renderMenuView();
 }
 function categoryDelete(name) {
   if (menu.some(i => i.category === name)) return;
-  settings.extraCats = settings.extraCats.filter(c => c !== name); settings.catOrder = (settings.catOrder || []).filter(c => c !== name);
+  catCfg().extraCats = catCfg().extraCats.filter(c => c !== name); catCfg().catOrder = (catCfg().catOrder || []).filter(c => c !== name);
   mods.forEach(m => { m.cats = (m.cats || []).filter(c => c !== name); }); modGroups.forEach(g => { g.cats = g.cats.filter(c => c !== name); }); saveMods(); saveModGroups(); saveSettings(); logAct('Category removed', name); renderMenuView();
 }
 
@@ -5707,7 +5788,7 @@ function syncMerge(d) {
   });
   o.fresh.forEach(x => {
     const usage = {};
-    (x.lines || []).forEach(l => { const lu = lineUsage(l); l.cogs = round2(sum(Object.keys(lu), id => { const g = ingById(id); return g ? g.cost * lu[id] : 0; })); Object.keys(lu).forEach(id => { usage[id] = round4((usage[id] || 0) + lu[id]); }); });
+    (x.lines || []).forEach(l => { const lu = lineUsage(l, x.location); l.cogs = round2(sum(Object.keys(lu), id => { const g = ingById(id); return g ? g.cost * lu[id] : 0; })); Object.keys(lu).forEach(id => { usage[id] = round4((usage[id] || 0) + lu[id]); }); });
     x.usage = usage; x.cogs = round2(sum(x.lines || [], l => l.cogs || 0)); x.deducted = false; x.rush = false; delete x.stockReturned;
     if (x.status !== 'voided' && settings.trackStock !== false) {
       Object.keys(usage).forEach(id => { const g = ingById(id); if (g) g.stock = round4(g.stock - usage[id]); });
@@ -5961,12 +6042,17 @@ function buildAIExport(period, personal, req) {
     staff.map(x => [x.id, x.name, x.role, x.title || '', x.active !== false, x.shift || ''].concat(personal ? [x.rate || 0] : [])));
 
   /* ---- menu, add-ons, recipes ---- */
-  add('menu_items', 'Current menu.', [['item_id', 'Unique id.'], ['name', 'Item name.'], ['category', 'Category.'], ['group', 'Family/group the item belongs to (e.g. Lemonade), if any.'], ['flavor', 'Short flavor name inside a group.'], ['sold_out', 'true if marked sold out.'], ['tax_rate', 'Item-specific VAT rate, blank = default.'], ['barcode', 'Barcode.']],
-    menu.map(i => [i.id, i.name, i.category, i.family || '', i.flavor || '', !!i.soldOut, taxRateFor(i) == null ? '' : taxRateFor(i), i.barcode || '']));
-  const pr = []; menu.forEach(i => (i.prices || []).forEach(p => pr.push([i.id, p.label || '', p.price])));
-  add('menu_prices', 'Current selling price for each size of each item.', [['item_id', 'Join to menu_items.'], ['size', 'S, M, L or blank for single-price items.'], ['price', 'PHP.']], pr);
-  const rc = []; menu.forEach(i => (i.recipe || []).forEach(r => Object.keys(r.q || {}).forEach(sz => { const q = Number(r.q[sz]) || 0; if (q > 0) { const g = ingById(r.ing); rc.push([i.id, sz, r.ing, ingName(r.ing), q, ingUnit(r.ing), g ? g.cost : '', g ? round4(g.cost * q) : '']); } })));
-  add('recipes', 'Ingredients used per item and size. cost = qty x unit_cost.', [['item_id', 'Join to menu_items.'], ['size', 'Size label.'], ['ingredient_id', 'Join to ingredients.'], ['ingredient_name', 'Name.'], ['qty', 'Quantity used per item.'], ['unit', 'g, ml, pc...'], ['unit_cost', 'Cost per unit.'], ['cost', 'Cost of this ingredient per item.']], rc);
+  const effMenu = l => { const c = locCfg(l), hid = c.hidden || [], pr = c.prices || {}; return menuFor(l).filter(i => hid.indexOf(i.id) < 0).map(i => { const o = pr[i.id]; return o ? Object.assign({}, i, { prices: i.prices.map(p => (o[p.label] != null && o[p.label] !== '' ? Object.assign({}, p, { price: Number(o[p.label]) }) : p)) }) : i; }); };
+  const mRows = [], pRows = [], rRows = [];
+  settings.locations.forEach(l => effMenu(l).forEach(i => {
+    mRows.push([l, i.id, i.name, i.category, i.family || '', i.flavor || '', !!i.soldOut, taxRateFor(i) == null ? '' : taxRateFor(i), i.barcode || '']);
+    (i.prices || []).forEach(p => pRows.push([l, i.id, p.label || '', p.price]));
+    (i.recipe || []).forEach(r => Object.keys(r.q || {}).forEach(sz => { const q = Number(r.q[sz]) || 0; if (q > 0) { const g = ingById(r.ing); rRows.push([l, i.id, sz, r.ing, ingName(r.ing), q, ingUnit(r.ing), g ? g.cost : '', g ? round4(g.cost * q) : '']); } }));
+  }));
+  add('menu_items', 'The menu at each place. A place either has its own menu or shares the main one, so item_id can repeat across places: join on location + item_id (orders.location + order_lines.item_id).', [['location', 'Place this menu is for (matches orders.location).'], ['item_id', 'Id of the item within that place’s menu.'], ['name', 'Item name.'], ['category', 'Category.'], ['group', 'Family/group the item belongs to (e.g. Lemonade), if any.'], ['flavor', 'Short flavor name inside a group.'], ['sold_out', 'true if marked sold out.'], ['tax_rate', 'Item-specific VAT rate, blank = default.'], ['barcode', 'Barcode.']], mRows);
+  add('menu_prices', 'Current selling price for each size of each item, at each place (special event prices already applied).', [['location', 'Place.'], ['item_id', 'Join to menu_items on location + item_id.'], ['size', 'S, M, L or blank for single-price items.'], ['price', 'PHP.']], pRows);
+  add('recipes', 'Ingredients used per item and size, at each place. cost = qty x unit_cost.', [['location', 'Place.'], ['item_id', 'Join to menu_items on location + item_id.'], ['size', 'Size label.'], ['ingredient_id', 'Join to ingredients.'], ['ingredient_name', 'Name.'], ['qty', 'Quantity used per item.'], ['unit', 'g, ml, pc...'], ['unit_cost', 'Cost per unit.'], ['cost', 'Cost of this ingredient per item.']], rRows);
+  add('locations', 'Every place you sell from.', [['location', 'Name (matches orders.location).'], ['type', 'main branch or pop-up.'], ['menu', 'own = has its own menu, shared = uses the main shared menu.'], ['items', 'Number of items on its menu.']], settings.locations.map(l => [l, locCfg(l).popup ? 'pop-up' : 'main branch', locMenus[l] ? 'own' : 'shared', effMenu(l).length]));
   add('addons', 'Add-ons that can be chosen on an item.', [['addon_id', 'Unique id.'], ['name', 'Name.'], ['group', 'Group name.'], ['price', 'Extra price.'], ['categories', 'Menu categories it appears on.']],
     mods.map(m => { const g = modGroups.find(x => x.id === m.group); return [m.id, m.name, g ? g.name : '', m.price, (m.cats || []).join(';')]; }));
   const ar = []; mods.forEach(m => (m.recipe || []).forEach(r => { if ((Number(r.qty) || 0) > 0) ar.push([m.id, r.ing, ingName(r.ing), Number(r.qty), ingUnit(r.ing)]); }));
@@ -6037,7 +6123,7 @@ function buildAIExport(period, personal, req) {
     '## INSTRUCTIONS FOR THE AI (read first)\n' +
     '1. This is raw data from the point-of-sale system of a small cafe and ice cream shop. The owner will ask you questions about it. Use only this data. If something is missing or unclear, say so instead of guessing.\n' +
     '2. Each table is a CSV block that starts with "### TABLE <name>" and ends with "### END <name>". The first line inside is the header row. Read every block as its own CSV.\n' +
-    '3. Join tables on ids: order_id (orders, order_lines, order_line_addons, payments), item_id (menu_items, menu_prices, recipes, order_lines), ingredient_id (ingredients, recipes, addon_recipes, stock_log), shift_id (shifts, cash_movements, orders), customer_code (customers, orders). pos_export repeats the order and item details in one flat table in the owner\'s import layout (see its column meanings), and period_costs gives the cost totals for the period; orders, order_lines and the other tables hold the full detail.\n' +
+    '3. Join tables on ids: order_id (orders, order_lines, order_line_addons, payments), item_id (menu_items, menu_prices, recipes, order_lines; menus can differ by place, so join on location + item_id), ingredient_id (ingredients, recipes, addon_recipes, stock_log), shift_id (shifts, cash_movements, orders), customer_code (customers, orders). pos_export repeats the order and item details in one flat table in the owner\'s import layout (see its column meanings), and period_costs gives the cost totals for the period; orders, order_lines and the other tables hold the full detail.\n' +
     '4. Sales = orders with status "paid". Exclude "voided" orders from sales, items sold and ingredient use. Net sales = orders.net_sales (total minus VAT), the same figure as the app\'s Reports tab; orders.total is what the customer paid. total = subtotal - discount - loyalty_discount + service_charge (+ tax if tax_inclusive is false). daily_summary and item_sales are ready-made totals you can use to check your own calculations.\n' +
     '5. Ingredient cost is calculated by the app from recipes x unit cost at the time of sale. Items without a recipe show 0, so treat gross profit and ingredient cost % carefully (see DATA QUALITY).\n' +
     '6. Dates and times are local shop time. Money is Philippine pesos (PHP).\n' +
@@ -6720,6 +6806,12 @@ const handlers = {
   'ai-copy': () => aiCopy(),
   'ai-share': () => aiShare(),
 
+  /* a menu for each place */
+  'menu-scope': el => openMenuScope(el.dataset.v),
+  'menu-own': el => { giveOwnMenu(el.dataset.v, el.dataset.v); closeModal(); toast(el.dataset.v + ' now has its own menu'); },
+  'menu-copy': async el => { if (await confirmBox('Replace the menu at ' + el.dataset.v + ' with a copy of the menu at ' + el.dataset.src + '?', 'Replace', true)) { giveOwnMenu(el.dataset.v, el.dataset.src); closeModal(); toast('Menu copied'); } },
+  'menu-shared': async el => { if (await confirmBox('Delete the menu at ' + el.dataset.v + ' and use the shared menu again? Changes made only to this place are lost.', 'Delete', true)) { useSharedMenu(el.dataset.v); closeModal(); toast('Using the shared menu again'); } },
+
   /* location switcher */
   'loc-open': () => openLocationPicker(),
   'loc-pick': el => switchLocation(el.dataset.v),
@@ -6851,7 +6943,7 @@ const handlers = {
 
   /* settings */
   'loc-add': () => { const inp = $('#new-loc'); if (addLocation(inp.value, false)) renderSettings(); },
-  'loc-del': el => { settings.locations = settings.locations.filter(l => l !== el.dataset.v); saveSettings(); logAct('Location removed', el.dataset.v); renderLoc(); renderSettings(); },
+  'loc-del': el => { settings.locations = settings.locations.filter(l => l !== el.dataset.v); delete locMenus[el.dataset.v]; if (settings.location === el.dataset.v) settings.location = settings.locations[0] || 'Main Café'; saveMenus(); saveSettings(); logAct('Location removed', el.dataset.v); renderLoc(); renderSettings(); },
   'st-new': () => openStaffEditor(null),
   'st-edit': el => openStaffEditor(el.dataset.id),
   'st-save': el => saveStaffForm(el.dataset.id || null),
@@ -6874,9 +6966,11 @@ const handlers = {
     }
   },
   'ev-save': () => {
+    const prev = settings.location, mode = $('#ev-menu') ? $('#ev-menu').value : 'copy';
     if (addLocation($('#ev-name').value, true)) {
       const nm = settings.location; settings.locCfg = settings.locCfg || {};
       settings.locCfg[nm] = Object.assign({ popup: true, start: '', end: '', notes: '', staff: [], hidden: [], prices: {} }, settings.locCfg[nm] || {}); saveSettings(); renderLoc();
+      if (mode !== 'share') giveOwnMenu(nm, prev);
       closeModal(); updateBadge(); setTab(ui.tab); toast('Now working in ' + settings.location);
     }
   }
