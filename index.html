@@ -2723,7 +2723,7 @@ function normalizeSettings() {
   settings.alerts = Object.assign({ lowStock: true, voidReq: true, pinReq: true, shiftDiff: true }, settings.alerts || {});
   settings.targets = Object.assign({ cogs: 30, lowMargin: 40, prime: 60, prep: 5 }, settings.targets || {});
   settings.taxRates = settings.taxRates || []; settings.extraCats = settings.extraCats || []; settings.catOrder = settings.catOrder || [];
-  settings.locCfg = settings.locCfg || {}; settings.counters = settings.counters || {}; settings.expCats = settings.expCats || []; settings.deviceNames = settings.deviceNames || {}; settings.exportCats = settings.exportCats || {}; settings.costMap = settings.costMap || {};
+  settings.locCfg = settings.locCfg || {}; settings.counters = settings.counters || {}; settings.expCats = settings.expCats || []; settings.deviceNames = settings.deviceNames || {}; settings.exportCats = settings.exportCats || {}; settings.costMap = settings.costMap || {}; settings.rolePerms = settings.rolePerms || {};
   if (!Array.isArray(settings.locations) || !settings.locations.length) settings.locations = ['Main Café'];
   if (settings.locations.indexOf(settings.location) < 0) settings.location = settings.locations[0];
 }
@@ -2753,7 +2753,7 @@ if (!loadedSettings.v || loadedSettings.v < 6) {
 }
 
 let me = null;                                       /* the person signed in */
-const APP_VERSION = 'v28 · 29 Nov 2026';
+const APP_VERSION = 'v29 · 29 Nov 2026';
 let installEvt = null, wakeLock = null, wakePending = false;   /* phone install prompt and screen-awake state */
 const isManager = () => !!me && me.role === 'manager';
 /* Roles: what each kind of staff member can do */
@@ -2761,11 +2761,18 @@ const ROLES = {
   manager: { label: 'Manager', desc: 'Everything: reports, menu, inventory, settings, staff, and approving discounts and voids.', perms: ['*'] },
   supervisor: { label: 'Supervisor', desc: 'Runs the floor: takes orders, approves discounts and voids with their PIN, issues gift cards, handles stock, and sees transactions and exports.', perms: ['sell', 'queue', 'shift', 'sales', 'customers', 'approve', 'giftcards', 'inventory', 'export'] },
   cashier: { label: 'Cashier', desc: 'Takes orders and payments, runs shifts, looks up customers, and can ask a manager to void an order.', perms: ['sell', 'queue', 'shift', 'sales', 'customers'] },
-  barista: { label: 'Barista', desc: 'Makes the orders: sees the queue and marks orders ready or done. Cannot take payments.', perms: ['queue'] },
+  barista: { label: 'Barista', desc: 'Takes and makes orders: rings up sales, uses the queue and looks up customers. Any discount needs a manager PIN. No shifts, transactions or reports.', perms: ['queue', 'sell', 'customers'] },
   stock: { label: 'Stock keeper', desc: 'Looks after ingredients: stock counts, restocks, recipes, and logging expenses.', perms: ['queue', 'inventory', 'expenses'] },
   bookkeeper: { label: 'Bookkeeper', desc: 'Finance view: Home, reports, transactions, expenses, the audit log, and exports. Cannot sell or change settings.', perms: ['home', 'reports', 'sales', 'expenses', 'audit', 'export'] }
 };
-const roleCan = (role, p) => { const r = ROLES[role]; return !!r && (r.perms.indexOf('*') >= 0 || r.perms.indexOf(p) >= 0); };
+const ROLE_LOCKED = ['team', 'data', 'settings'];   /* only a manager can ever have these */
+const rolePermsOf = r => { const o = settings.rolePerms && settings.rolePerms[r]; return Array.isArray(o) ? o : (ROLES[r] ? ROLES[r].perms : []); };
+const roleCan = (role, p) => {
+  if (!ROLES[role]) return false;
+  if (role === 'manager') return true;
+  if (ROLE_LOCKED.indexOf(p) >= 0) return false;
+  const ps = rolePermsOf(role); return ps.indexOf('*') >= 0 || ps.indexOf(p) >= 0;
+};
 const can = p => !!me && roleCan(me.role, p) && !(p === 'inventory' && settings.trackStock === false);
 const roleLabel = r => (ROLES[r] || { label: r }).label;
 function restoreSession() {
@@ -3337,7 +3344,7 @@ function openShiftSave() {
 
 /* ---------- Payment ---------- */
 function discountAmount(sub) {
-  if (pay.discId === '__custom') { const v = num(pay.custom); return isNaN(v) ? 0 : Math.min(Math.max(v, 0), sub); }
+  if (pay.discId === '__custom') { if (!pay.customOk) return 0; const v = num(pay.custom); return isNaN(v) ? 0 : Math.min(Math.max(v, 0), sub); }
   const d = discounts.find(x => x.id === pay.discId); if (!d) return 0;
   return d.type === 'percent' ? round2(sub * d.value / 100) : Math.min(d.value, sub);
 }
@@ -3380,7 +3387,7 @@ function payForm(t) {
 }
 function openPayment() {
   if (!cart.lines.length) return;
-  pay = { discId: '', custom: '', discNote: '', authBy: null, points: '', gc: null, gcCode: '', gcMsg: '', split: false, parts: [], method: enabledMethods()[0], amt: '', ref: '', recv: false };
+  pay = { discId: '', custom: '', customOk: false, cdKind: 'peso', cdAmt: '', cdReason: '', authFor: null, discNote: '', authBy: null, points: '', gc: null, gcCode: '', gcMsg: '', split: false, parts: [], method: enabledMethods()[0], amt: '', ref: '', recv: false };
   openModal('<h2>Payment</h2><div id="p-disc"></div><div id="p-loy"></div><div id="p-sums"></div><div id="p-parts"></div>' +
     (settings.splitPay ? '<label class="check" style="margin-top:12px"><input type="checkbox" id="p-split" data-bind="split"> Split between payment methods</label>' : '') +
     '<div class="methods" id="p-methods" style="grid-template-columns:repeat(' + enabledMethods().length + ',1fr)">' + enabledMethods().map(m => '<button data-act="method" data-v="' + m + '">' + m + '</button>').join('') + '</div>' +
@@ -3398,24 +3405,54 @@ function renderPayLoy() {
 function renderPayDisc() {
   const el = $('#p-disc'); if (!el || !pay) return;
   if (!settings.allowDiscounts) { el.innerHTML = ''; return; }
-  const avail = discounts.filter(d => d.active);
+  const avail = discounts.filter(d => d.active), sub = round2(sum(cart.lines, l => l.price * l.qty)), isC = pay.discId === '__custom';
+  let custom = '';
+  if (isC) {
+    custom = pay.customOk
+      ? '<div class="box" style="margin-bottom:8px;padding:10px 12px"><b>Custom discount ' + peso(num(pay.custom)) + '</b>' + (pay.cdKind === 'pct' ? ' (' + esc(pay.cdAmt) + '%)' : '') + '<div class="muted small">' + esc(pay.discNote) + (pay.authBy ? ' · approved by ' + esc(pay.authBy.name) : '') + '</div><button class="btn small" data-act="cd-change" style="margin-top:6px">Change</button></div>'
+      : '<div class="box" style="margin-bottom:8px;padding:10px 12px"><div class="dchips" style="margin-bottom:8px"><button class="chip' + (pay.cdKind !== 'pct' ? ' on' : '') + '" data-act="cd-kind" data-v="peso">₱ amount</button><button class="chip' + (pay.cdKind === 'pct' ? ' on' : '') + '" data-act="cd-kind" data-v="pct">% off</button></div>' +
+        '<label class="f"><span>' + (pay.cdKind === 'pct' ? 'Percent off the order' : 'Discount amount (₱), up to ' + peso(sub)) + '</span><input data-bind="cdAmt" inputmode="decimal" value="' + esc(pay.cdAmt) + '" autocomplete="off"></label>' +
+        '<label class="f"><span>Reason (required)</span><input data-bind="cdReason" value="' + esc(pay.cdReason) + '" autocomplete="off" placeholder="e.g. wrong order, regular customer, staff meal"></label>' +
+        '<p class="err" id="cd-err"></p><button class="btn primary" data-act="cd-apply">' + (can('approve') ? 'Apply discount' : 'Ask manager to approve') + '</button></div>';
+  }
   el.innerHTML = '<div class="f" style="margin-bottom:8px"><span>Discount</span><div class="dchips">' +
     '<button class="chip' + (!pay.discId ? ' on' : '') + '" data-act="disc" data-id="">None</button>' +
     avail.map(d => '<button class="chip' + (pay.discId === d.id ? ' on' : '') + '" data-act="disc" data-id="' + d.id + '">' + esc(d.name) + ' ' + (d.type === 'percent' ? d.value + '%' : peso(d.value)) + '</button>').join('') +
-    '<button class="chip' + (pay.discId === '__custom' ? ' on' : '') + '" data-act="disc" data-id="__custom">Custom ₱</button></div></div>' +
-    (pay.discId === '__custom' ? '<label class="f"><span>Discount amount (₱)</span><input data-bind="custom" inputmode="decimal" value="' + esc(pay.custom) + '"></label>' : '') +
-    (pay.discId ? '<label class="f"><span>ID number or note (optional)</span><input data-bind="discNote" value="' + esc(pay.discNote) + '" placeholder="e.g. Senior ID no."></label>' : '') +
-    (pay.discId && pay.authBy ? '<p class="muted small" style="margin-bottom:8px">Approved by ' + esc(pay.authBy.name) + '</p>' : '');
+    '<button class="chip' + (isC ? ' on' : '') + '" data-act="disc" data-id="__custom">Custom amount</button></div></div>' + custom +
+    (pay.discId && !isC ? '<label class="f"><span>ID number or note (optional)</span><input data-bind="discNote" value="' + esc(pay.discNote) + '" placeholder="e.g. Senior ID no."></label>' : '') +
+    (pay.discId && !isC && pay.authBy ? '<p class="muted small" style="margin-bottom:8px">Approved by ' + esc(pay.authBy.name) + '</p>' : '');
 }
 async function pickDiscount(id) {
   if (!pay) return;
-  if (id && !pay.authBy) {
-    const m = await askManager('Approve discount');
-    if (!m || !pay) return;
-    pay.authBy = m;
+  const clear = () => { pay.custom = ''; pay.customOk = false; pay.cdAmt = ''; pay.cdReason = ''; pay.cdKind = 'peso'; pay.discNote = ''; pay.authBy = null; pay.authFor = null; };
+  if (id === '__custom') {
+    if (pay.discId === '__custom') return;
+    clear(); pay.discId = '__custom';   /* the amount and reason come first; the approval is asked when they are filled in */
+  } else {
+    if (id && pay.authFor !== id) {
+      const m = await askManager('Approve discount');
+      if (!m || !pay) return;
+      clear(); pay.authBy = m; pay.authFor = id;
+    }
+    if (!id) clear();
+    pay.discId = id;
   }
-  pay.discId = id;
-  if (!id) { pay.custom = ''; pay.discNote = ''; pay.authBy = null; }
+  if (pay.split && pay.parts.length) { pay.parts = []; renderPayParts(); renderPayBlock(); }
+  renderPayDisc(); renderPayLoy(); updatePay();
+}
+async function applyCustomDiscount() {
+  if (!pay || pay.discId !== '__custom') return;
+  const sub = round2(sum(cart.lines, l => l.price * l.qty)), raw = num(pay.cdAmt), kind = pay.cdKind === 'pct' ? 'pct' : 'peso', reason = String(pay.cdReason || '').trim();
+  const err = m => { const e = $('#cd-err'); if (e) e.textContent = m; };
+  if (isNaN(raw) || raw <= 0) return err('Enter the discount ' + (kind === 'pct' ? 'percent.' : 'amount.'));
+  if (kind === 'pct' && raw > 100) return err('A percentage cannot be more than 100.');
+  const amt = kind === 'pct' ? round2(sub * raw / 100) : round2(raw);
+  if (amt > sub) return err('The discount cannot be more than the order (' + peso(sub) + ').');
+  if (reason.length < 3) return err('Type the reason for this discount.');
+  const m = await askManager('Approve a discount of ' + peso(amt) + (kind === 'pct' ? ' (' + raw + '%)' : '') + ' for: ' + reason);
+  if (!m || !pay || pay.discId !== '__custom') return;
+  pay.custom = String(amt); pay.customOk = true; pay.discNote = reason; pay.authBy = m; pay.authFor = '__custom';
+  logAct('Custom discount approved', peso(amt) + (kind === 'pct' ? ' (' + raw + '%)' : '') + ' off ' + peso(sub) + ' · ' + reason + ' · approved by ' + m.name + (me && me.id !== m.id ? ' for ' + me.name : ''));
   if (pay.split && pay.parts.length) { pay.parts = []; renderPayParts(); renderPayBlock(); }
   renderPayDisc(); renderPayLoy(); updatePay();
 }
@@ -4975,7 +5012,7 @@ function renderTeam() {
 function rolesMatrixHTML() {
   const rows = [['sell', 'Take orders and payments'], ['queue', 'See the queue, mark orders ready'], ['shift', 'Open and close shifts, cash in/out'], ['sales', 'See transactions and reprint receipts'], ['customers', 'Customers and loyalty points'], ['approve', 'Approve discounts and voids (own PIN)'], ['giftcards', 'Issue gift cards'], ['inventory', 'Inventory, restocks and recipes'], ['expenses', 'Log and import expenses'], ['home', 'Home dashboard'], ['reports', 'Reports'], ['export', 'Download CSV exports'], ['menu', 'Edit menu and add-ons'], ['team', 'Manage staff and payroll'], ['data', 'Data explorer'], ['audit', 'Audit log'], ['settings', 'Settings, discounts and backups']];
   const ks = Object.keys(ROLES);
-  return '<div class="box" style="margin-top:16px"><h3 class="bh">What each role can do</h3><p class="muted small">Pick the role when you add or edit a person. Everyone can clock in and out from the menu under their name.</p><div class="dxwrap"><table class="dx"><thead><tr><th><span style="padding:10px 12px;display:block">Can…</span></th>' + ks.map(k => '<th><span style="padding:10px 12px;display:block;font-weight:600;color:var(--muted)">' + esc(ROLES[k].label) + '</span></th>').join('') + '</tr></thead><tbody>' + rows.map(r => '<tr><td>' + esc(r[1]) + '</td>' + ks.map(k => '<td style="text-align:center">' + (roleCan(k, r[0]) ? '<b style="color:#2E8B5C">✓</b>' : '<span class="muted">–</span>') + '</td>').join('') + '</tr>').join('') + '</tbody></table></div></div>';
+  return '<div class="box" style="margin-top:16px"><h3 class="bh">What each role can do</h3><p class="muted small">Pick the role when you add or edit a person. Tick or untick a box to change what a role can do. Team, Data and Settings stay manager-only. Everyone can clock in and out from the menu under their name.</p><div class="dxwrap"><table class="dx"><thead><tr><th><span style="padding:10px 12px;display:block">Can…</span></th>' + ks.map(k => '<th><span style="padding:10px 12px;display:block;font-weight:600;color:var(--muted)">' + esc(ROLES[k].label) + '</span></th>').join('') + '</tr></thead><tbody>' + rows.map(r => '<tr><td>' + esc(r[1]) + '</td>' + ks.map(k => '<td style="text-align:center">' + (k === 'manager' || ROLE_LOCKED.indexOf(r[0]) >= 0 ? (roleCan(k, r[0]) ? '<b style="color:#2E8B5C">✓</b>' : '<span class="muted">–</span>') : '<input type="checkbox" data-xperm="' + k + '|' + r[0] + '"' + (roleCan(k, r[0]) ? ' checked' : '') + ' aria-label="' + esc(ROLES[k].label + ': ' + r[1]) + '">') + '</td>').join('') + '</tr>').join('') + '</tbody></table></div><div class="btnrow" style="margin-top:10px"><button class="btn small" data-act="roles-reset">Reset to the standard roles</button></div></div>';
 }
 function renderTeamBody() {
   const el = $('#tm-body'); if (!el) return;
@@ -6495,6 +6532,10 @@ const handlers = {
 
   /* payment */
   disc: el => pickDiscount(el.dataset.id),
+  'cd-kind': el => { if (!pay) return; pay.cdKind = el.dataset.v; renderPayDisc(); },
+  'cd-apply': () => applyCustomDiscount(),
+  'cd-change': () => { if (!pay) return; pay.customOk = false; pay.custom = ''; pay.authBy = null; pay.authFor = null; if (pay.split && pay.parts.length) { pay.parts = []; renderPayParts(); renderPayBlock(); } renderPayDisc(); renderPayLoy(); updatePay(); },
+  'roles-reset': async () => { if (await confirmBox('Put every role back to its standard permissions?', 'Reset', true)) { settings.rolePerms = {}; saveSettings(); logAct('Role permissions reset', ''); renderTeam(); } },
   method: el => { if (!pay) return; pay.method = el.dataset.v; pay.amt = ''; pay.ref = ''; pay.recv = false; renderPayBlock(); updatePay(); },
   tender: el => { if (!pay) return; pay.amt = el.dataset.v === 'exact' ? '' : el.dataset.v; renderPayBlock(); updatePay(); },
   'split-add': () => splitAdd(),
@@ -6851,6 +6892,13 @@ document.addEventListener('change', function (e) {
     if (t.dataset.tx === 'period') renderSales(); else renderTxBody();
   } else if (t.dataset.xdev !== undefined) {
     settings.deviceNames = settings.deviceNames || {}; settings.deviceNames[t.dataset.xdev] = t.value.trim(); saveSettings();
+  } else if (t.dataset.xperm !== undefined) {
+    const pr = t.dataset.xperm.split('|'), role = pr[0], perm = pr[1];
+    if (isManager() && ROLES[role] && role !== 'manager' && ROLE_LOCKED.indexOf(perm) < 0) {
+      settings.rolePerms = settings.rolePerms || {};
+      const cur = rolePermsOf(role).filter(x => x !== perm); if (t.checked) cur.push(perm);
+      settings.rolePerms[role] = cur; saveSettings(); logAct('Role permissions changed', roleLabel(role) + ': ' + perm + (t.checked ? ' on' : ' off'));
+    }
   } else if (t.dataset.xcost !== undefined) {
     settings.costMap = settings.costMap || {}; settings.costMap[t.dataset.xcost] = t.value; saveSettings(); if ($('#ai-costs')) aiRefresh();
   } else if (t.dataset.xcat !== undefined) {
