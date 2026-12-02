@@ -2608,6 +2608,7 @@ function showWarn() {
   let msg = '';
   if (storageFull) msg = 'Storage on this device is FULL. Recent changes may not have been saved. Ask a manager to download a backup and archive old records now (Settings → Backup).';
   else if (!storageOK) msg = 'This browser is blocking saving. Orders will be lost when you close the page. Open the app in a normal (not private) browser window.';
+  else if (!can('settings') && unsentOrders().length && (unsentOrders().some(o => o.ts < new Date().setHours(0, 0, 0, 0)) || !currentShift())) msg = unsentOrders().length + ' order(s) not sent to the owner yet. Open Settings → Send data to owner, or send at shift close.';
   else if (can('settings')) {
     const u = storageUsage();
     if (u.pct >= 70) msg = 'Storage on this device is ' + Math.round(u.pct) + '% full. Download a backup, then archive old records in Settings → Backup.';
@@ -2840,7 +2841,7 @@ if (!loadedSettings.v || loadedSettings.v < 6) {
 }
 
 let me = null;                                       /* the person signed in */
-const APP_VERSION = 'v37 · 1 Dec 2026';
+const APP_VERSION = 'v38 · 3 Dec 2026';
 let installEvt = null, wakeLock = null, wakePending = false;   /* phone install prompt and screen-awake state */
 const isManager = () => !!me && me.role === 'manager';
 /* Roles: what each kind of staff member can do */
@@ -3943,7 +3944,8 @@ function shiftReportHTML(s) {
 }
 function showShiftReport(s) {
   openModal('<h2>Shift report</h2><div class="preview"><div class="w' + esc(settings.paper) + '" style="margin:0 auto">' + shiftReportHTML(s) + '</div></div>' +
-    '<div class="actions"><button class="btn" data-act="close">Close</button><button class="btn primary" data-act="print-shift" data-id="' + s.id + '" data-focus>Print report</button></div>');
+    (s.closedAt && !can('settings') ? '<p class="muted small" style="margin:10px 0 0">Last step: send today’s file to the owner so the sales reach the main device.</p>' : '') +
+    '<div class="actions"><button class="btn" data-act="close">Close</button>' + (s.closedAt && !can('settings') ? '<button class="btn primary" data-act="sd-quick" data-focus>Send today’s file to owner</button>' : '') + '<button class="btn' + (s.closedAt && !can('settings') ? '' : ' primary') + '" data-act="print-shift" data-id="' + s.id + '"' + (s.closedAt && !can('settings') ? '' : ' data-focus') + '>Print report</button></div>');
 }
 function openCashMove() {
   openModal('<h2>Cash in / out</h2><div class="seg" id="cm-type" style="margin-bottom:12px"><button class="on" data-act="cm-type" data-v="in">Cash in</button><button data-act="cm-type" data-v="out">Cash out</button></div>' +
@@ -5803,24 +5805,30 @@ function openSendData() {
 async function sendDataCopy() {
   const range = $('#sd-range') ? $('#sd-range').value : 'today', f = syncBuild(range), packed = packText(f.text);
   const done = await copyText(packed), text = await packed, sum = $('#sd-sum'); if (!sum) return;
-  logAct('Data copied as text for owner', f.data.orders.length + ' orders');
+  logAct('Data copied as text for owner', f.data.orders.length + ' orders'); if (done) markSent(f);
   const long = text.length > 15000;
   if (done) sum.textContent = 'Copied ' + text.length.toLocaleString() + ' characters. Paste it into a message to the owner.' + (long ? ' This is long and some chat apps may cut it. If so, use Send file, or choose fewer days.' : '');
   else { const ta = $('#sd-text'); ta.hidden = false; ta.value = text; ta.focus(); ta.select(); sum.textContent = 'Could not copy by itself. Copy all the text below and paste it into a message to the owner.'; }
 }
-async function sendDataGo() {
-  const range = $('#sd-range') ? $('#sd-range').value : 'today', f = syncBuild(range);
+/* Remember what has been sent, so staff get a reminder if something is still unsent. */
+function unsentOrders() { const last = settings.lastSent || 0; return orders.filter(o => o.ts > last && !isVoid(o)); }
+function markSent(f) {
+  const ids = {}; f.data.orders.forEach(o => { ids[o.id] = 1; });
+  if (!unsentOrders().some(o => !ids[o.id])) { settings.lastSent = Date.now(); saveSettings(); showWarn(); }
+}
+async function sendDataGo(rg) {
+  const range = typeof rg === 'string' ? rg : ($('#sd-range') ? $('#sd-range').value : 'today'), f = syncBuild(range);
   logAct('Data sent to owner', f.data.orders.length + ' orders, ' + (SD_RANGES.find(r => r[0] === range) || ['', range])[1]);
   try {
     const file = new File([f.text], f.name, { type: 'text/plain' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({ files: [file], title: 'Crema sales data', text: 'Crema sales data from ' + (me ? me.name : 'staff') });
-      closeModal(); toast('Data sent'); return;
+      markSent(f); closeModal(); toast('Data sent'); return;
     }
   } catch (e) {
     if (e && e.name === 'AbortError') return;   /* they closed the share sheet */
   }
-  downloadFile(f.name, f.text, 'text/plain'); closeModal(); toast('File saved. Send it to the owner.');
+  downloadFile(f.name, f.text, 'text/plain'); markSent(f); closeModal(); toast('File saved. Send it to the owner.');
 }
 function syncMerge(d) {
   const addNew = (local, inc0, ok) => { const inc = cleanList(inc0, ok); const have = {}; local.forEach(x => { have[x.id] = x; }); let add = 0, upd = 0; const fresh = []; inc.forEach(x => { const l = have[x.id]; if (!l) { local.push(x); fresh.push(x); add++; } else if (x.status === 'voided' && l.status !== 'voided') { Object.assign(l, x); upd++; } }); return { add: add, upd: upd, fresh: fresh }; };
@@ -5865,11 +5873,34 @@ async function parseSyncText(raw) {
 async function mergeData(d) {
   if (await confirmBox('Add ' + (d.orders || []).length + ' orders, ' + (d.expenses || []).length + ' expenses and ' + (d.shifts || []).length + ' shifts from this file? Records you already have are skipped.', 'Add records', false)) { syncMerge(d); if (ui.tab === 'settings') renderSettings(); }
 }
-function importSync(file) {
-  readFileText(file, async function (text) {
+/* Work out what a file or pasted text is, so it can be sent to the right place. */
+function detectInput(text) {
+  const t = String(text || '').trim();
+  if (!t) return 'empty';
+  if (/CREMA[01]/.test(t.slice(0, 400))) return 'sync';
+  if (t.search(AIR_START) >= 0) return 'aireport';
+  if (t[0] === '{') { try { const d = JSON.parse(t); if (d && d.app === 'crema-pos-sync') return 'sync'; if (d && d.app === 'crema-pos') return 'backup'; } catch (e) { /* not JSON */ } }
+  const head = t.split('\n')[0].toLowerCase();
+  if (/[,\t;]/.test(head)) {
+    if (/amount/.test(head) && /categor/.test(head)) return 'expenses';
+    if (/name/.test(head) && /(phone|points|code)/.test(head)) return 'customers';
+  }
+  return 'unknown';
+}
+const KIND_HELP = { backup: 'That is a full backup, not a sales file. To restore it use Settings → Backup.', aireport: 'That is an AI report. Load it in AI reports → Import report file.', expenses: 'That looks like an expenses list. Load it in Expenses → Import CSV.', customers: 'That looks like a customer list. Load it in Customers → Import CSV.', unknown: 'The app could not recognise that file.', empty: 'That file is empty.' };
+function importSync(files) {
+  const list = files && files.length != null && !files.name ? Array.prototype.slice.call(files) : [files];
+  Promise.all(list.map(f => new Promise(res => readFileText(f, async function (text) {
     const r = await parseSyncText(text);
-    if (r.err) { toast(r.err); return; }
-    await mergeData(r.d);
+    res(r.err ? { name: f.name || 'file', kind: detectInput(text), err: r.err } : { name: f.name || 'file', d: r.d });
+  })))).then(async function (rs) {
+    const good = rs.filter(r => r.d), bad = rs.filter(r => !r.d);
+    const notes = bad.map(b => (b.name + ': ' + (b.kind !== 'sync' && KIND_HELP[b.kind] ? KIND_HELP[b.kind] : b.err)));
+    if (!good.length) { toast(notes[0] || 'Nothing to merge'); return; }
+    const n = k => good.reduce((a, r) => a + (r.d[k] || []).length, 0);
+    const who = good.map(r => r.d.sentBy || r.name).filter((x, i, a) => a.indexOf(x) === i).join(', ');
+    const msg = 'Add ' + n('orders') + ' orders, ' + n('expenses') + ' expenses and ' + n('shifts') + ' shifts from ' + good.length + ' file(s) (' + who + ')? Records you already have are skipped.' + (notes.length ? ' Skipped: ' + notes.join(' ') : '');
+    if (await confirmBox(msg, 'Add records', false)) { good.forEach(r => syncMerge(r.d)); if (ui.tab === 'settings') renderSettings(); }
   });
 }
 
@@ -6417,7 +6448,8 @@ function openSyncPaste() {
 }
 async function syncPasteGo() {
   const raw = $('#sp-text').value; if (!raw.trim()) { $('#sp-err').textContent = 'Paste the text first.'; return; }
-  const r = await parseSyncText(raw); if (r.err) { $('#sp-err').textContent = r.err; return; }
+  const r = await parseSyncText(raw);
+  if (r.err) { const k = detectInput(raw); $('#sp-err').textContent = k !== 'sync' && KIND_HELP[k] && k !== 'unknown' ? KIND_HELP[k] : r.err; return; }
   closeModal(); await mergeData(r.d);
 }
 
@@ -6493,7 +6525,7 @@ function renderSettings() {
       '<p class="muted small" style="margin-top:8px">Staff open this link on their phone or tablet, tap their name and enter their PIN. After the first visit, Android Chrome offers “Install app”, and iPhone or iPad Safari uses Share → Add to Home Screen.</p></div></div>' +
       '<label class="f" style="margin-top:12px"><span>This device’s letter (1–2 characters, for example A). Order numbers then look like #A-001, so devices never clash.</span><input data-setting="deviceCode" value="' + esc(S.deviceCode) + '" maxlength="2" autocomplete="off" placeholder="Optional"></label>' +
       '<b class="small" style="display:block;margin-top:14px">Move sales between devices</b><p class="muted small">Each device keeps its own data. At closing, download a sync file from a cashier’s device and merge it on the main device. For best results, set every device up from the same backup so menu and ingredient lists match.</p>' +
-      '<div class="btnrow"><select id="sync-range" style="width:auto">' + optHTML([['today', 'Today'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['all', 'Everything']], '7d') + '</select><button class="btn" data-act="sync-out">Download sync file</button><label class="btn">Merge a sync file<input type="file" id="sync-in" hidden></label><button class="btn" data-act="sync-paste">Paste sync text</button></div>',
+      '<div class="btnrow"><select id="sync-range" style="width:auto">' + optHTML([['today', 'Today'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['all', 'Everything']], '7d') + '</select><button class="btn" data-act="sync-out">Download sync file</button><label class="btn">Merge a sync file<input type="file" id="sync-in" multiple hidden></label><button class="btn" data-act="sync-paste">Paste sync text</button></div>',
       'Sync files are plain text (.txt), so any chat or email app can send them. Staff can also use Send data to owner → Copy as text, and you paste it here with Paste sync text. Live sync between devices needs an online database. That can be added later using a free account.') +
     box('Appearance', ck('keepAwake', S.keepAwake === true, 'Keep the screen awake while the app is open' + (navigator.wakeLock ? '' : ' (this browser does not support it)')) + ck('showPeso', S.showPeso === true, 'Show the ₱ sign on the order screen (amounts on payments, receipts and reports always show ₱)') + '<p class="muted small" style="margin:0 0 8px">Currency: Philippine peso (PHP).</p>' + ck('anim', S.anim !== false, 'Animations (turn off if the app feels slow or you prefer less motion)') + ck('haptic', S.haptic !== false, 'Vibrate slightly when tapping (Android phones and tablets)') + '<label class="f" style="margin-top:6px"><span>On-screen number pad for amounts</span><select data-setting="numpad"><option value="auto"' + (S.numpad == null ? ' selected' : '') + '>Automatic (on for touch screens)</option><option value="on"' + (S.numpad === true ? ' selected' : '') + '>Always on</option><option value="off"' + (S.numpad === false ? ' selected' : '') + '>Off (use the keyboard)</option></select></label>' + '<div class="btnrow" style="margin-top:8px"><button class="btn" data-act="theme">' + (S.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode') + '</button></div>') +
     box('Data for AI', '<button class="btn primary" data-act="ai-export">Export data for AI</button>', 'Makes one text file of your raw data (sales, items, recipes, ingredients, expenses, shifts, staff hours) plus a built-in guide, so ChatGPT, Claude, Gemini or any other AI tool can analyze it. Each download is created fresh from the latest data on this device.') +
@@ -6880,6 +6912,7 @@ const handlers = {
   /* send data to the owner */
   'send-data': () => { closeModal(); openSendData(); },
   'sd-go': () => sendDataGo(),
+  'sd-quick': () => sendDataGo('today'),
 
   /* install */
   install: () => { if (installEvt) { const ev = installEvt; ev.prompt(); if (ev.userChoice) ev.userChoice.then(function () { installEvt = null; if (ui.tab === 'settings') renderSettings(); }); } },
@@ -7131,7 +7164,7 @@ document.addEventListener('change', function (e) {
   } else if (t.id === 'imp-dx' && t.files && t.files[0]) {
     readFileText(t.files[0], DX[ui.data.table].imp); t.value = '';
   } else if (t.id === 'sync-in' && t.files && t.files[0]) {
-    importSync(t.files[0]); t.value = '';
+    importSync(t.files); t.value = '';
   } else if (t.dataset.ex && t.dataset.ex !== 'q') {
     ui[ 'exp' ][t.dataset.ex] = t.value; renderExpBody();
   } else if (t.dataset.inv && t.dataset.inv !== 'q') {
