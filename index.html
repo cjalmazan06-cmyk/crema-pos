@@ -802,6 +802,11 @@ body.dark .stat.main span,body.dark .stat.main small{color:#fff}
 .tgrid .t-sold{display:grid;place-items:center;min-height:46px}
 .tgrid .t-rank{position:absolute;top:8px;right:10px;font-size:11px;font-weight:700;color:var(--muted)}
 .tgrid .t-top{padding-right:18px}
+
+.planner{min-width:760px}.planner th,.planner td{vertical-align:top}.pl-n{position:sticky;left:0;background:var(--surface);min-width:120px;z-index:1}
+.pl-c{text-align:center;min-width:92px}.pl-today{background:rgba(31,58,95,.07)}.pl-on{background:rgba(70,140,100,.10)}.pl-today.pl-on{background:rgba(70,140,100,.18)}
+.pl-r{font-size:12px;white-space:nowrap}.pl-h{font-weight:700;font-size:13px;margin-top:2px}.pl-tot td{border-top:2px solid var(--line)}
+.pill.warn{background:#fdecc8;color:#7a4b00}
 </style>
 </head>
 <body>
@@ -2841,7 +2846,7 @@ if (!loadedSettings.v || loadedSettings.v < 6) {
 }
 
 let me = null;                                       /* the person signed in */
-const APP_VERSION = 'v39 · 3 Dec 2026';
+const APP_VERSION = 'v40 · 3 Dec 2026';
 let installEvt = null, wakeLock = null, wakePending = false;   /* phone install prompt and screen-awake state */
 const isManager = () => !!me && me.role === 'manager';
 /* Roles: what each kind of staff member can do */
@@ -5163,24 +5168,33 @@ function renderTeamBody() {
 }
 /* Attendance board: who is in now, today's hours, and the last 7 days at a glance */
 function hrsText(h) { const m = Math.round(h * 60); return Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'm'; }
+let attWeek = 0;   /* 0 = this week, -1 = last week ... */
 function attendanceHTML() {
-  const now = Date.now(), d0 = new Date(); d0.setHours(0, 0, 0, 0);
-  const days = []; for (let i = 6; i >= 0; i--) { const d = new Date(d0); d.setDate(d.getDate() - i); days.push({ key: dayKey(d), lbl: d.toLocaleDateString('en-PH', { weekday: 'short' }) + ' ' + d.getDate(), t0: d.getTime() }); }
-  const wk0 = days[0].t0, today = days[6].key;
+  const now = Date.now(), t0 = new Date(); t0.setHours(0, 0, 0, 0);
+  const mon = new Date(t0); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7) + attWeek * 7);
+  const days = []; for (let i = 0; i < 7; i++) { const d = new Date(mon); d.setDate(mon.getDate() + i); const e = new Date(d); e.setDate(e.getDate() + 1); days.push({ key: dayKey(d), wd: d.toLocaleDateString('en-PH', { weekday: 'short' }), dn: d.toLocaleDateString('en-PH', { month: 'short', day: 'numeric' }), a: d.getTime(), b: e.getTime(), today: d.getTime() === t0.getTime() }); }
+  const wkA = days[0].a, wkB = days[6].b, label = days[0].dn + ' – ' + days[6].dn;
+  const endOf = e => e.outAt || Math.min(now, e.inAt + MAX_OPEN_HOURS * 3600000);
+  /* a day's cell: the time ranges worked (overlaps merged, split at midnight) and the hours */
+  const cell = (id, d) => {
+    const iv = timeclock.filter(e => e.staffId === id && endOf(e) > d.a && e.inAt < d.b).map(e => [Math.max(e.inAt, d.a), Math.min(endOf(e), d.b), !e.outAt]).sort((x, y) => x[0] - y[0]);
+    const m = []; iv.forEach(x => { const l = m[m.length - 1]; if (l && x[0] <= l[1]) { l[1] = Math.max(l[1], x[1]); l[2] = l[2] || x[2]; } else m.push(x.slice()); });
+    return { m: m, h: sum(m, x => (x[1] - x[0]) / 3600000) };
+  };
   const rows = staff.map(s => {
-    const ents = timeclock.filter(e => e.staffId === s.id && e.inAt >= wk0 - MAX_OPEN_HOURS * 3600000 && e.inAt >= wk0);
-    const perDay = {}; ents.forEach(e => { const k = dayKey(new Date(e.inAt)); perDay[k] = (perDay[k] || 0) + entryHours(e); });
-    const open = clockOf(s.id), todayEnts = ents.filter(e => dayKey(new Date(e.inAt)) === today).sort((a, b) => a.inAt - b.inAt);
-    const week = sum(Object.keys(perDay), k => perDay[k]);
-    return { s: s, open: open, first: todayEnts[0], perDay: perDay, week: week, daysIn: Object.keys(perDay).length, long: open && (now - open.inAt) > 12 * 3600000 };
+    const cs = days.map(d => cell(s.id, d)), open = clockOf(s.id);
+    return { s: s, open: open, cs: cs, week: sum(cs, c => c.h), daysIn: cs.filter(c => c.h > 0).length, long: open && (now - open.inAt) > 12 * 3600000 };
   }).filter(r => r.s.active || r.week > 0);
-  const inNow = rows.filter(r => r.open), seen = rows.filter(r => r.first);
-  const status = r => r.open ? '<span class="pill ok">' + (r.long ? 'In ' + hrsText((now - r.open.inAt) / 3600000) + ' – forgot to clock out?' : 'In · ' + hrsText((now - r.open.inAt) / 3600000)) + '</span>' : (r.first ? '<span class="pill">Out ' + esc(fmtTime(r.first.outAt || r.first.inAt)) + '</span>' : '<span class="pill">Not in yet</span>');
-  return '<div class="box" style="margin-bottom:14px"><div class="page-head" style="margin:0 0 8px"><div><h3 class="bh">Attendance</h3><p class="muted small" style="margin:0">Updates every 30 seconds. Shows this device’s time clock; other devices appear after their data is merged.</p></div></div>' +
-    '<div class="stats"><div class="stat"><span>In now</span><b>' + inNow.length + '</b></div><div class="stat"><span>Came in today</span><b>' + seen.length + '</b></div><div class="stat"><span>Hours today</span><b>' + n2(sum(rows, r => r.perDay[today] || 0)) + '</b></div><div class="stat"><span>Hours, 7 days</span><b>' + n2(sum(rows, r => r.week)) + '</b></div></div>' +
-    (rows.length ? '<div class="dxwrap"><table class="dx"><thead><tr><th>Name</th><th>Status now</th><th>First in</th>' + days.map(d => '<th>' + esc(d.lbl) + '</th>').join('') + '<th>Total</th><th>Days</th></tr></thead><tbody>' +
-      rows.map(r => '<tr><td><b>' + esc(r.s.name) + '</b></td><td>' + status(r) + '</td><td>' + (r.first ? esc(fmtTime(r.first.inAt)) : '–') + '</td>' + days.map(d => '<td' + (d.key === today ? ' style="font-weight:700"' : '') + '>' + (r.perDay[d.key] ? n2(r.perDay[d.key]) : '–') + '</td>').join('') + '<td><b>' + n2(r.week) + '</b></td><td>' + r.daysIn + '</td></tr>').join('') +
-      '</tbody></table></div><p class="muted small" style="margin:6px 0 0">Hours per day. A forgotten clock-out counts as at most ' + MAX_OPEN_HOURS + ' hours.</p>' : '<p class="empty">No team members yet.</p>') + '</div>';
+  const ti = days.findIndex(d => d.today), inNow = rows.filter(r => r.open);
+  const status = r => r.open ? (r.long ? '<span class="pill warn">Still in after ' + hrsText((now - r.open.inAt) / 3600000) + '. Forgot to clock out?</span>' : '<span class="pill ok">In now · ' + hrsText((now - r.open.inAt) / 3600000) + '</span>') : '<span class="pill">Out</span>';
+  const tdCell = (c, d) => '<td class="pl-c' + (d.today ? ' pl-today' : '') + (c.h ? ' pl-on' : '') + '">' + (c.h ? c.m.map(x => '<div class="pl-r">' + esc(fmtTime(x[0])) + '–' + (x[2] ? '<b>now</b>' : esc(fmtTime(x[1]))) + '</div>').join('') + '<div class="pl-h">' + hrsText(c.h) + '</div>' : '<span class="muted">·</span>') + '</td>';
+  return '<div class="box" style="margin-bottom:14px"><div class="page-head" style="margin:0 0 8px"><div><h3 class="bh">Attendance · week of ' + esc(label) + '</h3><p class="muted small" style="margin:0">Refreshes every 30 seconds. Shows this device’s time clock; other devices appear after their data is merged.</p></div>' +
+    '<div class="btnrow"><button class="btn small" data-act="att-prev">‹ Previous</button><button class="btn small" data-act="att-now"' + (attWeek === 0 ? ' disabled' : '') + '>This week</button><button class="btn small" data-act="att-next"' + (attWeek >= 0 ? ' disabled' : '') + '>Next ›</button></div></div>' +
+    '<div class="stats"><div class="stat"><span>In now</span><b>' + inNow.length + '</b></div><div class="stat"><span>Hours today</span><b>' + (ti < 0 ? '–' : n2(sum(rows, r => r.cs[ti].h))) + '</b></div><div class="stat"><span>Hours this week</span><b>' + n2(sum(rows, r => r.week)) + '</b></div><div class="stat"><span>Staff worked</span><b>' + rows.filter(r => r.week > 0).length + '</b></div></div>' +
+    (rows.length ? '<div class="dxwrap"><table class="dx planner"><thead><tr><th class="pl-n">Team</th>' + days.map(d => '<th class="pl-c' + (d.today ? ' pl-today' : '') + '">' + esc(d.wd) + '<br><span class="muted small">' + esc(d.dn) + '</span></th>').join('') + '<th>Total</th></tr></thead><tbody>' +
+      rows.map(r => '<tr><td class="pl-n"><b>' + esc(r.s.name) + '</b><div>' + (attWeek === 0 ? status(r) : '') + '</div></td>' + r.cs.map((c, i) => tdCell(c, days[i])).join('') + '<td class="pl-c"><b>' + hrsText(r.week) + '</b><div class="muted small">' + r.daysIn + ' day' + (r.daysIn === 1 ? '' : 's') + '</div></td></tr>').join('') +
+      '<tr class="pl-tot"><td class="pl-n"><b>All staff</b></td>' + days.map((d, i) => '<td class="pl-c' + (d.today ? ' pl-today' : '') + '"><b>' + (sum(rows, r => r.cs[i].h) ? hrsText(sum(rows, r => r.cs[i].h)) : '·') + '</b></td>').join('') + '<td class="pl-c"><b>' + hrsText(sum(rows, r => r.week)) + '</b></td></tr>' +
+      '</tbody></table></div><p class="muted small" style="margin:6px 0 0">Each box shows when the person was clocked in. Overlapping entries are counted once. A forgotten clock-out counts as at most ' + MAX_OPEN_HOURS + ' hours.</p>' : '<p class="empty">No team members yet.</p>') + '</div>';
 }
 function refreshAttendance() { const el = $('#tm-att'); if (el && ui.tab === 'team') el.innerHTML = attendanceHTML(); }
 setInterval(refreshAttendance, 30000);
@@ -6937,6 +6951,9 @@ const handlers = {
   'send-data': () => { closeModal(); openSendData(); },
   'sd-go': () => sendDataGo(),
   'sd-quick': () => sendDataGo('today'),
+  'att-prev': () => { attWeek--; refreshAttendance(); },
+  'att-next': () => { if (attWeek < 0) attWeek++; refreshAttendance(); },
+  'att-now': () => { attWeek = 0; refreshAttendance(); },
 
   /* install */
   install: () => { if (installEvt) { const ev = installEvt; ev.prompt(); if (ev.userChoice) ev.userChoice.then(function () { installEvt = null; if (ui.tab === 'settings') renderSettings(); }); } },
