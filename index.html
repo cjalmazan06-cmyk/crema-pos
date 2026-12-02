@@ -2841,7 +2841,7 @@ if (!loadedSettings.v || loadedSettings.v < 6) {
 }
 
 let me = null;                                       /* the person signed in */
-const APP_VERSION = 'v38 · 3 Dec 2026';
+const APP_VERSION = 'v39 · 3 Dec 2026';
 let installEvt = null, wakeLock = null, wakePending = false;   /* phone install prompt and screen-awake state */
 const isManager = () => !!me && me.role === 'manager';
 /* Roles: what each kind of staff member can do */
@@ -5131,16 +5131,17 @@ function clockToggle(id) {
   if (open) { open.outAt = Date.now(); logAct('Clocked out', s.name); toast(s.name + ' clocked out'); }
   else { timeclock.push({ id: uid(), staffId: s.id, name: s.name, rate: Number(s.rate) || 0, location: settings.location, inAt: Date.now(), outAt: null }); logAct('Clocked in', s.name); toast(s.name + ' clocked in'); }
   saveTimeclock();
-  if (ui.tab === 'team') renderTeam(); else if (ui.tab === 'shift') renderShift(); else if (ui.tab === 'home') renderHome();
+  if (ui.tab === 'team') { renderTeam(); } else if (ui.tab === 'shift') renderShift(); else if (ui.tab === 'home') renderHome();
 }
 function renderTeam() {
   const f = ui.team;
   const reqs = staff.filter(s => s.pinReq && s.active);
   $('#view').innerHTML = '<div class="page"><div class="page-head"><h2>Team</h2><div class="btnrow"><button class="btn" data-act="payroll">Payroll CSV</button><button class="btn primary" data-act="st-new">Add staff</button></div></div>' +
+    '<div id="tm-att"></div>' +
     (reqs.length ? '<div class="notice">' + reqs.map(s => '<span><b>' + esc(s.name) + '</b> asked for a PIN reset.</span><button class="btn small primary" data-act="st-edit" data-id="' + s.id + '">Set new PIN</button>').join('') + '</div>' : '') +
     '<div class="bar wide"><input data-tm="q" placeholder="Search name" value="' + esc(f.q) + '" autocomplete="off"><select data-tm="status">' + optHTML([['All', 'Everyone'], ['Active', 'Active'], ['Inactive', 'Inactive']], f.status) + '</select>' +
     '<select data-tm="shift">' + optHTML([['All', 'All shifts']].concat(SHIFT_PREF), f.shift) + '</select></div><div id="tm-body"></div></div>';
-  renderTeamBody();
+  renderTeamBody(); refreshAttendance();
 }
 function rolesMatrixHTML() {
   const rows = [['sell', 'Take orders and payments'], ['queue', 'See the queue, mark orders ready'], ['shift', 'Open and close shifts, cash in/out'], ['sales', 'See transactions and reprint receipts'], ['customers', 'Customers and loyalty points'], ['approve', 'Approve discounts and voids (own PIN)'], ['giftcards', 'Issue gift cards'], ['inventory', 'Inventory, restocks and recipes'], ['expenses', 'Log and import expenses'], ['home', 'Home dashboard'], ['reports', 'Reports'], ['export', 'Download CSV exports'], ['menu', 'Edit menu and add-ons'], ['team', 'Manage staff and payroll'], ['data', 'Data explorer'], ['audit', 'Audit log'], ['settings', 'Settings, discounts and backups']];
@@ -5160,6 +5161,29 @@ function renderTeamBody() {
         '<div class="btnrow">' + (s.active ? '<button class="btn small" data-act="clock" data-id="' + s.id + '">' + (c ? 'Clock out' : 'Clock in') + '</button>' : '') + '<button class="btn small" data-act="st-edit" data-id="' + s.id + '">Edit</button></div></div>';
     }).join('') + '</div>' : '<p class="empty">No team members match.</p>') + rolesMatrixHTML();
 }
+/* Attendance board: who is in now, today's hours, and the last 7 days at a glance */
+function hrsText(h) { const m = Math.round(h * 60); return Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'm'; }
+function attendanceHTML() {
+  const now = Date.now(), d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  const days = []; for (let i = 6; i >= 0; i--) { const d = new Date(d0); d.setDate(d.getDate() - i); days.push({ key: dayKey(d), lbl: d.toLocaleDateString('en-PH', { weekday: 'short' }) + ' ' + d.getDate(), t0: d.getTime() }); }
+  const wk0 = days[0].t0, today = days[6].key;
+  const rows = staff.map(s => {
+    const ents = timeclock.filter(e => e.staffId === s.id && e.inAt >= wk0 - MAX_OPEN_HOURS * 3600000 && e.inAt >= wk0);
+    const perDay = {}; ents.forEach(e => { const k = dayKey(new Date(e.inAt)); perDay[k] = (perDay[k] || 0) + entryHours(e); });
+    const open = clockOf(s.id), todayEnts = ents.filter(e => dayKey(new Date(e.inAt)) === today).sort((a, b) => a.inAt - b.inAt);
+    const week = sum(Object.keys(perDay), k => perDay[k]);
+    return { s: s, open: open, first: todayEnts[0], perDay: perDay, week: week, daysIn: Object.keys(perDay).length, long: open && (now - open.inAt) > 12 * 3600000 };
+  }).filter(r => r.s.active || r.week > 0);
+  const inNow = rows.filter(r => r.open), seen = rows.filter(r => r.first);
+  const status = r => r.open ? '<span class="pill ok">' + (r.long ? 'In ' + hrsText((now - r.open.inAt) / 3600000) + ' – forgot to clock out?' : 'In · ' + hrsText((now - r.open.inAt) / 3600000)) + '</span>' : (r.first ? '<span class="pill">Out ' + esc(fmtTime(r.first.outAt || r.first.inAt)) + '</span>' : '<span class="pill">Not in yet</span>');
+  return '<div class="box" style="margin-bottom:14px"><div class="page-head" style="margin:0 0 8px"><div><h3 class="bh">Attendance</h3><p class="muted small" style="margin:0">Updates every 30 seconds. Shows this device’s time clock; other devices appear after their data is merged.</p></div></div>' +
+    '<div class="stats"><div class="stat"><span>In now</span><b>' + inNow.length + '</b></div><div class="stat"><span>Came in today</span><b>' + seen.length + '</b></div><div class="stat"><span>Hours today</span><b>' + n2(sum(rows, r => r.perDay[today] || 0)) + '</b></div><div class="stat"><span>Hours, 7 days</span><b>' + n2(sum(rows, r => r.week)) + '</b></div></div>' +
+    (rows.length ? '<div class="dxwrap"><table class="dx"><thead><tr><th>Name</th><th>Status now</th><th>First in</th>' + days.map(d => '<th>' + esc(d.lbl) + '</th>').join('') + '<th>Total</th><th>Days</th></tr></thead><tbody>' +
+      rows.map(r => '<tr><td><b>' + esc(r.s.name) + '</b></td><td>' + status(r) + '</td><td>' + (r.first ? esc(fmtTime(r.first.inAt)) : '–') + '</td>' + days.map(d => '<td' + (d.key === today ? ' style="font-weight:700"' : '') + '>' + (r.perDay[d.key] ? n2(r.perDay[d.key]) : '–') + '</td>').join('') + '<td><b>' + n2(r.week) + '</b></td><td>' + r.daysIn + '</td></tr>').join('') +
+      '</tbody></table></div><p class="muted small" style="margin:6px 0 0">Hours per day. A forgotten clock-out counts as at most ' + MAX_OPEN_HOURS + ' hours.</p>' : '<p class="empty">No team members yet.</p>') + '</div>';
+}
+function refreshAttendance() { const el = $('#tm-att'); if (el && ui.tab === 'team') el.innerHTML = attendanceHTML(); }
+setInterval(refreshAttendance, 30000);
 let stPhoto;
 function openStaffEditor(id) {
   const s = id ? staff.find(x => x.id === id) : null;
