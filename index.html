@@ -803,6 +803,9 @@ body.dark .stat.main span,body.dark .stat.main small{color:#fff}
 .tgrid .t-rank{position:absolute;top:8px;right:10px;font-size:11px;font-weight:700;color:var(--muted)}
 .tgrid .t-top{padding-right:18px}
 
+.guide{display:grid;gap:10px;max-width:820px}.gd{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:0}
+.gd summary{cursor:pointer;padding:14px 16px;font-weight:700;list-style:none;display:flex;justify-content:space-between;gap:8px}.gd summary::-webkit-details-marker{display:none}.gd summary::after{content:'+';font-size:20px;line-height:1}.gd[open] summary::after{content:'–'}
+.gd-b{padding:0 16px 16px;line-height:1.55}.gd-b h4{margin:14px 0 4px;font-size:15px}.gd-b ol,.gd-b ul{margin:6px 0 6px 20px;padding:0}.gd-b li{margin:5px 0}.gd-b p{margin:8px 0}
 .planner{min-width:760px}.planner th,.planner td{vertical-align:top}.pl-n{position:sticky;left:0;background:var(--surface);min-width:120px;z-index:1}
 .pl-c{text-align:center;min-width:92px}.pl-today{background:rgba(31,58,95,.07)}.pl-on{background:rgba(70,140,100,.10)}.pl-today.pl-on{background:rgba(70,140,100,.18)}
 .pl-r{font-size:12px;white-space:nowrap}.pl-h{font-weight:700;font-size:13px;margin-top:2px}.pl-tot td{border-top:2px solid var(--line)}
@@ -2846,7 +2849,7 @@ if (!loadedSettings.v || loadedSettings.v < 6) {
 }
 
 let me = null;                                       /* the person signed in */
-const APP_VERSION = 'v40 · 3 Dec 2026';
+const APP_VERSION = 'v41 · 3 Dec 2026';
 let installEvt = null, wakeLock = null, wakePending = false;   /* phone install prompt and screen-awake state */
 const isManager = () => !!me && me.role === 'manager';
 /* Roles: what each kind of staff member can do */
@@ -2866,7 +2869,7 @@ const roleCan = (role, p) => {
   if (ROLE_LOCKED.indexOf(p) >= 0) return false;
   const ps = rolePermsOf(role); return ps.indexOf('*') >= 0 || ps.indexOf(p) >= 0;
 };
-const can = p => !!me && roleCan(me.role, p) && !(p === 'inventory' && settings.trackStock === false);
+const can = p => !!me && (p === 'help' || roleCan(me.role, p)) && !(p === 'inventory' && settings.trackStock === false);
 const roleLabel = r => (ROLES[r] || { label: r }).label;
 function restoreSession() {
   try { const id = sessionStorage.getItem('crema.me'); me = staff.find(s => s.id === id && s.active) || null; } catch (e) { me = null; }
@@ -3120,8 +3123,8 @@ function createOwner() {
 /* ---- navigation, shown according to role ---- */
 const TABS = [['order', 'Order', 'sell', 0], ['queue', 'Queue', 'queue', 0], ['shift', 'Shift', 'shift', 0], ['sales', 'Transactions', 'sales', 0], ['customers', 'Customers', 'customers', 0],
   ['home', 'Home', 'home', 1], ['analytics', 'Reports', 'reports', 1], ['aireports', 'AI reports', 'reports', 1], ['inventory', 'Inventory', 'inventory', 1], ['menu', 'Menu', 'menu', 1], ['giftcards', 'Gift cards', 'giftcards', 1], ['expenses', 'Expenses', 'expenses', 1],
-  ['team', 'Team', 'team', 2], ['data', 'Data', 'data', 2], ['audit', 'Audit log', 'audit', 2], ['settings', 'Settings', 'settings', 2]];
-const NAV_SECTIONS = ['Sell', 'Manage', 'Admin'];
+  ['team', 'Team', 'team', 2], ['data', 'Data', 'data', 2], ['audit', 'Audit log', 'audit', 2], ['settings', 'Settings', 'settings', 2], ['guide', 'User guide', 'help', 3]];
+const NAV_SECTIONS = ['Sell', 'Manage', 'Admin', 'Help'];
 const canSee = t => { const r = TABS.find(x => x[0] === t); return !!r && can(r[2]); };
 const firstTab = () => { const r = TABS.find(x => can(x[2])); return r ? r[0] : 'order'; };
 const PRIMARY = ['order', 'queue', 'shift', 'sales'];
@@ -3222,6 +3225,7 @@ function setTab(t) {
   else if (t === 'data') renderData();
   else if (t === 'audit') renderAudit();
   else if (t === 'expenses') renderExpenses();
+  else if (t === 'guide') renderGuide();
   else if (t === 'menu') renderMenuView();
   else renderSettings();
 }
@@ -5266,6 +5270,88 @@ function exportPayrollCSV() {
   rows.push([]); d.rows.forEach(r => rows.push([r.name + ' total', '', '', '', n2(r.hrs), '', round2(r.pay)]));
   downloadCSV('crema-payroll-' + dayKey() + '.csv', rows);
   logAct('Payroll exported', prCtx.period);
+}
+/* =====================================================================
+   USER GUIDE
+   ===================================================================== */
+const GUIDE = [
+  { id: 'send', open: true, t: 'Sending your data to the owner (Messenger)', h:
+    '<p><b>Do this at the end of every shift.</b> The owner’s main device only knows about your sales after you send them. Nothing is lost if you forget: you can send again and the owner’s app skips anything it already has.</p>' +
+    '<h4>Staff: send the file</h4><ol>' +
+    '<li>Close your shift (Shift → Close shift, count the cash, Save).</li>' +
+    '<li>On the shift report, tap <b>Send today’s file to owner</b>. You can also tap your name (top right) → <b>Send data to owner</b> at any time.</li>' +
+    '<li>Your phone’s share sheet opens. Choose <b>Messenger</b>.</li>' +
+    '<li>Pick the team group chat (or the owner) and tap <b>Send</b>. The file is named like <i>crema-sales-sync-2026-12-03-ana.txt</i>.</li>' +
+    '<li>The “Data sent” message appears and the red reminder bar goes away.</li></ol>' +
+    '<p><b>If Messenger is not in the share sheet</b> (or you are on a computer): tap <b>Download file</b>. Then open Messenger, open the chat, tap the <b>+</b> (or paperclip) button, choose <b>Files</b> and pick the file you just saved. It is usually in your Downloads folder (Files app on iPhone).</p>' +
+    '<p><b>If the file will not send:</b> in the same window tap <b>Copy as text</b>, open the Messenger chat, then paste and send. The text looks like a long string starting with CREMA. Send all of it. If the message is very long, choose fewer days (for example Today) and send again.</p>' +
+    '<h4>Owner: load what the team sent</h4><ol>' +
+    '<li>In Messenger, tap each file the team sent and choose <b>Download</b> or <b>Save</b> (iPhone: Save to Files).</li>' +
+    '<li>Open the Crema app and sign in. Go to <b>Settings → Share and devices</b>.</li>' +
+    '<li>Tap <b>Merge a sync file</b>. You can select <b>several files at once</b>, one from each staff member.</li>' +
+    '<li>Check the totals shown (orders, expenses, shifts and who sent them) and tap <b>Add records</b>.</li>' +
+    '<li>If someone sent text instead of a file: copy the message, tap <b>Paste sync text</b>, paste it and tap Merge. Extra words around the text are fine.</li></ol>' +
+    '<h4>Good to know</h4><ul>' +
+    '<li>Sending the same file twice is safe. Records already on the owner’s device are skipped.</li>' +
+    '<li>Do not open and edit the file. Send it as it is.</li>' +
+    '<li>It contains sales, expenses, shifts and time clock entries only. It never contains PINs or settings.</li>' +
+    '<li>Missed a few days? Open Send data to owner and choose Last 7 days (or more) before sending.</li>' +
+    '<li>After the owner merges, the Team attendance board and Reports include the new data.</li></ul>' +
+    '<p style="margin-top:10px"><button class="btn primary" data-act="send-data">Open Send data to owner</button></p>' },
+  { id: 'day', t: 'A normal day, step by step', h:
+    '<ol><li><b>Sign in</b> with your name and 4-digit PIN. Forgot it? Tap Forgot PIN and a manager will set a new one.</li>' +
+    '<li><b>Clock in</b> from the menu under your name (top right).</li>' +
+    '<li>Open <b>Shift</b> and tap <b>Open shift</b>. Enter the cash you start with in the drawer.</li>' +
+    '<li>On <b>Order</b>, tap items to add them. Best sellers are at the top. Tap an item with options to choose size, milk, add-ons and so on.</li>' +
+    '<li>Tap <b>Pay</b>, pick Cash, Card, Bank QR or Gift card, and finish. Print or skip the receipt.</li>' +
+    '<li>Baristas use <b>Queue</b> to see what to make. Tap an order when it is ready. A timer shows how long it has waited.</li>' +
+    '<li>At closing: count the cash, <b>Close shift</b>, then <b>send today’s file to the owner</b> and <b>clock out</b>.</li></ol>' },
+  { id: 'orders', t: 'Orders, discounts, voids and refunds', h:
+    '<ul><li><b>Parked orders:</b> tap Park to save an order for later (for example, a customer still deciding). Open it again from the parked list.</li>' +
+    '<li><b>Discounts:</b> choose a ready-made discount, or a custom one with a reason. Anything custom needs a manager or supervisor PIN.</li>' +
+    '<li><b>Void:</b> in Transactions, open the sale and choose Void, with a reason. Staff without approval rights send a request, and a manager approves it with their PIN. Stock used is returned once.</li>' +
+    '<li><b>Customers and loyalty:</b> add the customer (phone or code) before paying to earn points. Points can be used as part of payment.</li>' +
+    '<li><b>Gift cards:</b> sell them from Gift cards. At payment choose Gift card and enter its code.</li></ul>' },
+  { id: 'shift', t: 'Shifts and the cash drawer', h:
+    '<ul><li>One open shift per device at a time. All cash sales, pay-ins and pay-outs are counted against it.</li>' +
+    '<li>When closing, count the drawer and enter the amount. The app shows if you are short or over, and tells the manager.</li>' +
+    '<li>Parked orders still open will be shown as a warning before you close. Settle or clear them first.</li>' +
+    '<li>You can reprint the shift report from Shift.</li></ul>' },
+  { id: 'clock', t: 'Time clock and attendance', h:
+    '<ul><li>Everyone clocks in and out from the menu under their name. Forgot to clock out? Tell the manager. A forgotten entry counts as at most 16 hours.</li>' +
+    '<li>Managers see the weekly planner at <b>Team → Attendance</b>: who is in now, the time ranges worked each day and weekly totals. Use Previous / Next to look at other weeks.</li>' +
+    '<li>The board shows this device’s time clock. Clock-ins from other devices appear after their data file is merged (see the Messenger steps above).</li>' +
+    '<li><b>Payroll CSV</b> in Team makes a file with hours and pay for any period.</li></ul>' },
+  { id: 'menu', t: 'Menu, places and pop-ups (managers)', h:
+    '<ul><li>Each place (Main Café, pop-ups) has its <b>own menu</b>. Changing the pop-up menu never changes the main café.</li>' +
+    '<li>Pick the place with the Location button at the top. Menu → Add item to create items, set prices per size, categories, photos and sold-out.</li>' +
+    '<li>Import many items from a CSV with Menu → Import CSV (use the Template button for the right columns).</li></ul>' },
+  { id: 'stock', t: 'Inventory, recipes and expenses (managers)', h:
+    '<ul><li>On the <b>main device</b>, link recipes to items. Ingredient stock then goes down automatically when sales arrive, including sales merged from staff files.</li>' +
+    '<li>Staff devices do not track stock. The owner’s device works it out.</li>' +
+    '<li>Log expenses in Expenses, or import them with Import CSV. Cash paid from the drawer can be tied to the shift.</li></ul>' },
+  { id: 'reports', t: 'Reports and AI analysis (managers)', h:
+    '<ul><li><b>Reports</b> shows sales, best sellers, profit and hours for any period and place.</li>' +
+    '<li><b>AI reports → Data for AI</b> makes one file you can give to ChatGPT, Claude or Gemini with a built-in guide. Paste the answer back with Paste report text to keep it in the app.</li></ul>' },
+  { id: 'safe', t: 'Backups, offline use and installing', h:
+    '<ul><li>The app works <b>with no internet</b>. Your data lives in this device’s browser, not in the cloud.</li>' +
+    '<li><b>Back up weekly:</b> Settings → Backup → Download backup. Keep the file in Messenger “Saved”, email or Google Drive. If the phone is lost or cleared, this file is the only copy.</li>' +
+    '<li><b>Install it:</b> open the web address in Chrome (Android) or Safari (iPhone), then Add to Home screen. It then opens like an app.</li>' +
+    '<li>Do not use a private/incognito window. Data is lost when it closes.</li>' +
+    '<li>If a red bar says storage is full, download a backup and archive old records in Settings → Backup.</li></ul>' },
+  { id: 'trouble', t: 'Something wrong?', h:
+    '<ul><li><b>Cannot sign in:</b> use Forgot PIN, a manager sets a new one. After several wrong tries the screen locks for a short while.</li>' +
+    '<li><b>A button is missing:</b> your role does not allow it. Managers can change what each role can do in Team → What each role can do.</li>' +
+    '<li><b>Owner says numbers are missing:</b> check the red reminder bar for “orders not sent”, then send again with more days.</li>' +
+    '<li><b>New version not showing:</b> close the app fully and open it again with internet on, twice.</li>' +
+    '<li>The app version is shown at the bottom of this guide. Tell the owner this number when reporting a problem.</li></ul>' }
+];
+let guideOpen = null;
+function renderGuide() {
+  $('#view').innerHTML = '<div class="page"><div class="page-head"><h2>User guide</h2></div>' +
+    '<p class="muted" style="margin:0 0 12px">Tap a topic to open it. The first one explains how to send your data through Messenger.</p>' +
+    '<div class="guide">' + GUIDE.map(g => '<details class="gd" id="g-' + g.id + '"' + ((guideOpen ? guideOpen === g.id : g.open) ? ' open' : '') + '><summary>' + esc(g.t) + '</summary><div class="gd-b">' + g.h + '</div></details>').join('') + '</div>' +
+    '<p class="muted small" style="margin-top:14px">App version: ' + esc(APP_VERSION) + '</p></div>';
 }
 /* Time clock card on the Shift tab */
 function clockCardHTML() {
