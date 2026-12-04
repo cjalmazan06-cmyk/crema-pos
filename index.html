@@ -2616,7 +2616,7 @@ function showWarn() {
   let msg = '';
   if (storageFull) msg = 'Storage on this device is FULL. Recent changes may not have been saved. Ask a manager to download a backup and archive old records now (Settings → Backup).';
   else if (!storageOK) msg = 'This browser is blocking saving. Orders will be lost when you close the page. Open the app in a normal (not private) browser window.';
-  else if (!can('settings') && unsentOrders().length && (unsentOrders().some(o => o.ts < new Date().setHours(0, 0, 0, 0)) || !currentShift())) msg = unsentOrders().length + ' order(s) not sent to the owner yet. Open Settings → Send data to owner, or send at shift close.';
+  else if (!can('settings') && unsentOrders().length && (unsentOrders().some(o => o.ts < new Date().setHours(0, 0, 0, 0)) || !currentShift())) msg = unsentOrders().length + ' order(s) not sent to the owner yet. Tap your name → Send data to owner, or send at shift close.';
   else if (can('settings')) {
     const u = storageUsage();
     if (u.pct >= 70) msg = 'Storage on this device is ' + Math.round(u.pct) + '% full. Download a backup, then archive old records in Settings → Backup.';
@@ -2849,7 +2849,7 @@ if (!loadedSettings.v || loadedSettings.v < 6) {
 }
 
 let me = null;                                       /* the person signed in */
-const APP_VERSION = 'v41 · 3 Dec 2026';
+const APP_VERSION = 'v42 · 4 Dec 2026';
 let installEvt = null, wakeLock = null, wakePending = false;   /* phone install prompt and screen-awake state */
 const isManager = () => !!me && me.role === 'manager';
 /* Roles: what each kind of staff member can do */
@@ -5287,10 +5287,10 @@ const GUIDE = [
     '<p><b>If the file will not send:</b> in the same window tap <b>Copy as text</b>, open the Messenger chat, then paste and send. The text looks like a long string starting with CREMA. Send all of it. If the message is very long, choose fewer days (for example Today) and send again.</p>' +
     '<h4>Owner: load what the team sent</h4><ol>' +
     '<li>In Messenger, tap each file the team sent and choose <b>Download</b> or <b>Save</b> (iPhone: Save to Files).</li>' +
-    '<li>Open the Crema app and sign in. Go to <b>Settings → Share and devices</b>.</li>' +
-    '<li>Tap <b>Merge a sync file</b>. You can select <b>several files at once</b>, one from each staff member.</li>' +
+    '<li>Open the Crema app and sign in. Any team member can do this: tap your <b>name (top right)</b>. The owner can also use Settings → Share and devices.</li>' +
+    '<li>Tap <b>Merge sync files</b>. You can select <b>several files at once</b>, one from each staff member.</li>' +
     '<li>Check the totals shown (orders, expenses, shifts and who sent them) and tap <b>Add records</b>.</li>' +
-    '<li>If someone sent text instead of a file: copy the message, tap <b>Paste sync text</b>, paste it and tap Merge. Extra words around the text are fine.</li></ol>' +
+    '<li>If someone sent text instead of a file: copy the message, tap your name → <b>Paste sync text</b>, paste it and tap Merge. Extra words around the text are fine.</li></ol>' +
     '<h4>Good to know</h4><ul>' +
     '<li>Sending the same file twice is safe. Records already on the owner’s device are skipped.</li>' +
     '<li>Do not open and edit the file. Send it as it is.</li>' +
@@ -5335,7 +5335,7 @@ const GUIDE = [
     '<li><b>AI reports → Data for AI</b> makes one file you can give to ChatGPT, Claude or Gemini with a built-in guide. Paste the answer back with Paste report text to keep it in the app.</li></ul>' },
   { id: 'safe', t: 'Backups, offline use and installing', h:
     '<ul><li>The app works <b>with no internet</b>. Your data lives in this device’s browser, not in the cloud.</li>' +
-    '<li><b>Back up weekly:</b> Settings → Backup → Download backup. Keep the file in Messenger “Saved”, email or Google Drive. If the phone is lost or cleared, this file is the only copy.</li>' +
+    '<li><b>Restore:</b> anyone can tap their name (top right) → <b>Restore from backup</b> and pick a backup file. This replaces everything on the device, so the app asks first.</li><li><b>Back up weekly:</b> the owner uses Settings → Backup → Download backup. Keep the file in Messenger “Saved”, email or Google Drive. If the phone is lost or cleared, this file is the only copy.</li>' +
     '<li><b>Install it:</b> open the web address in Chrome (Android) or Safari (iPhone), then Add to Home screen. It then opens like an app.</li>' +
     '<li>Do not use a private/incognito window. Data is lost when it closes.</li>' +
     '<li>If a red bar says storage is full, download a backup and archive old records in Settings → Backup.</li></ul>' },
@@ -6011,7 +6011,7 @@ function detectInput(text) {
   }
   return 'unknown';
 }
-const KIND_HELP = { backup: 'That is a full backup, not a sales file. To restore it use Settings → Backup.', aireport: 'That is an AI report. Load it in AI reports → Import report file.', expenses: 'That looks like an expenses list. Load it in Expenses → Import CSV.', customers: 'That looks like a customer list. Load it in Customers → Import CSV.', unknown: 'The app could not recognise that file.', empty: 'That file is empty.' };
+const KIND_HELP = { backup: 'That is a full backup, not a sales file. To restore it tap your name (top right) → Restore from backup.', aireport: 'That is an AI report. Load it in AI reports → Import report file.', expenses: 'That looks like an expenses list. Load it in Expenses → Import CSV.', customers: 'That looks like a customer list. Load it in Customers → Import CSV.', unknown: 'The app could not recognise that file.', empty: 'That file is empty.' };
 function importSync(files) {
   const list = files && files.length != null && !files.name ? Array.prototype.slice.call(files) : [files];
   Promise.all(list.map(f => new Promise(res => readFileText(f, async function (text) {
@@ -6790,7 +6790,7 @@ function openAccountMenu() {
   if (!me) return;
   const c = clockOf(me.id);
   openModal('<h2>' + esc(me.name) + '</h2><p class="muted" style="margin-bottom:12px">' + (me.title ? esc(me.title) + ' · ' : '') + esc(roleLabel(me.role)) + '</p>' +
-    '<div class="menu-list"><button class="btn big" data-act="lock">Switch user / lock</button><button class="btn" data-act="clock-me">' + (c ? 'Clock out' : 'Clock in') + '</button><button class="btn" data-act="send-data">Send data to owner</button><button class="btn" data-act="profile">My profile and PIN</button><button class="btn" data-act="theme-close">' + (settings.theme === 'dark' ? 'Light mode' : 'Dark mode') + '</button><button class="btn" data-act="side">' + (settings.sideCollapsed ? 'Show side menu' : 'Hide side menu') + '</button></div>' +
+    '<div class="menu-list"><button class="btn big" data-act="lock">Switch user / lock</button><button class="btn" data-act="clock-me">' + (c ? 'Clock out' : 'Clock in') + '</button><button class="btn" data-act="send-data">Send data to owner</button><label class="btn">Merge sync files<input type="file" id="sync-in-u" multiple hidden></label><button class="btn" data-act="sync-paste-u">Paste sync text</button><label class="btn">Restore from backup<input type="file" id="restore-u" hidden></label><button class="btn" data-act="profile">My profile and PIN</button><button class="btn" data-act="theme-close">' + (settings.theme === 'dark' ? 'Light mode' : 'Dark mode') + '</button><button class="btn" data-act="side">' + (settings.sideCollapsed ? 'Show side menu' : 'Hide side menu') + '</button></div>' +
     '<div class="actions"><button class="btn" data-act="close">Close</button></div>');
 }
 
@@ -7031,6 +7031,7 @@ const handlers = {
   'backup-share': () => shareBackup(),
   'sd-copy': () => sendDataCopy(),
   'sync-paste': () => openSyncPaste(),
+  'sync-paste-u': () => { closeModal(); openSyncPaste(); },
   'sp-go': () => syncPasteGo(),
 
   /* send data to the owner */
@@ -7292,6 +7293,10 @@ document.addEventListener('change', function (e) {
     readFileText(t.files[0], DX[ui.data.table].imp); t.value = '';
   } else if (t.id === 'sync-in' && t.files && t.files[0]) {
     importSync(t.files); t.value = '';
+  } else if (t.id === 'sync-in-u' && t.files && t.files[0]) {
+    const fl = Array.prototype.slice.call(t.files); closeModal(); importSync(fl);
+  } else if (t.id === 'restore-u' && t.files && t.files[0]) {
+    const f1 = t.files[0]; closeModal(); importBackup(f1);
   } else if (t.dataset.ex && t.dataset.ex !== 'q') {
     ui[ 'exp' ][t.dataset.ex] = t.value; renderExpBody();
   } else if (t.dataset.inv && t.dataset.inv !== 'q') {
