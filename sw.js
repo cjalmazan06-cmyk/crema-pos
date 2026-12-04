@@ -1,6 +1,6 @@
 /* Crema POS: keeps a copy of the app on the device so it opens with no internet.
    Sales data is NOT stored here; it lives in the browser's own storage and is never touched by this file. */
-const VERSION = 'crema-pos-v6';
+const VERSION = 'crema-pos-v7';
 const CORE = ['./index.html'];   /* must be saved, or the install fails */
 const EXTRA = ['./', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png'];   /* nice to have: a missing one never blocks the install */
 
