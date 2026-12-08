@@ -199,7 +199,7 @@ button.tile:active,.sz-btn:active{transform:scale(.97)}
 .rcpt .r-note{padding-left:12px;font-size:11px}
 .rcpt .r-tot{font-weight:700;font-size:14px}
 .rcpt hr{border:0;border-top:1px dashed #000;margin:6px 0}
-.w58{width:50mm}.w80{width:72mm}.wA4{width:100%;max-width:120mm}
+.w58{width:48mm}.w58 .rcpt{font-size:10px;padding:1mm 0}.w58 .rcpt .shop{font-size:13px}.w58 .rcpt .r-note,.w58 .rcpt .r-mod{font-size:10px}.w58 .rcpt .rlogo{width:30mm}.w80{width:72mm}.wA4{width:100%;max-width:120mm}
 @media print{
   html,body{background:#fff;height:auto}
   body>*:not(#receipt){display:none !important}
@@ -2792,7 +2792,7 @@ let aireports = load(KEY.aireports, []).filter(r => r && typeof r.raw === 'strin
 const saveAIReports = () => save(KEY.aireports, aireports);
 let settings = Object.assign({
   shopName: 'Crema Coffee & Ice Cream', address: '', phone: '', tin: '',
-  footer: 'Thank you! See you again.', paper: '58',
+  footer: 'Thank you! See you again.', paper: '58', printMode: 'browser', btName: '',
   locations: ['Main Café'], location: 'Main Café',
   serviceCharge: 0, requireShift: true,
   splitPay: true, requireName: false, allowDiscounts: true, trackStock: true, rush: false,
@@ -2849,7 +2849,7 @@ if (!loadedSettings.v || loadedSettings.v < 6) {
 }
 
 let me = null;                                       /* the person signed in */
-const APP_VERSION = 'v42 · 4 Dec 2026';
+const APP_VERSION = 'v43 · 9 Dec 2026';
 let installEvt = null, wakeLock = null, wakePending = false;   /* phone install prompt and screen-awake state */
 const isManager = () => !!me && me.role === 'manager';
 /* Roles: what each kind of staff member can do */
@@ -3812,11 +3812,153 @@ function showReceipt(o, justPaid) {
     (o.email ? '<button class="btn" data-act="email-receipt" data-id="' + o.id + '">Email</button>' : '') + (navigator.share ? '<button class="btn" data-act="share-receipt" data-id="' + o.id + '">Share</button>' : '') +
     '<button class="btn primary" data-act="print" data-id="' + o.id + '" data-focus>Print receipt</button></div>');
 }
-function printHTML(html) {
+/* ---- Direct Bluetooth printing (ESC/POS) for 58 mm thermal printers such as the Officom OC PT210 ---- */
+const BT = { dev: null, ch: null };
+const BT_SERVICES = ['000018f0-0000-1000-8000-00805f9b34fb', '0000ff00-0000-1000-8000-00805f9b34fb', '0000fee7-0000-1000-8000-00805f9b34fb', 'e7810a71-73ae-499d-8c15-faa9aef0c3f2', '49535343-fe7d-4ae5-8fa9-9fafd205e455', '0000ffe0-0000-1000-8000-00805f9b34fb', '0000ae30-0000-1000-8000-00805f9b34fb', '0000fff0-0000-1000-8000-00805f9b34fb', '0000ffb0-0000-1000-8000-00805f9b34fb', '0000af30-0000-1000-8000-00805f9b34fb'];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function asciiOf(t) {
+  return String(t == null ? '' : t).replace(/₱/g, 'P').replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/[–—]/g, '-').replace(/[·•]/g, '-').replace(/×/g, 'x').replace(/…/g, '...').replace(/ /g, ' ')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7e]/g, '?');
+}
+function wrapText(t, w) {
+  const out = [];
+  String(t).split('\n').forEach(par => {
+    let line = '';
+    par.split(/\s+/).filter(Boolean).forEach(word => {
+      while (word.length > w) { if (line) { out.push(line); line = ''; } out.push(word.slice(0, w)); word = word.slice(w); }
+      if (!line) line = word; else if ((line + ' ' + word).length <= w) line += ' ' + word; else { out.push(line); line = word; }
+    });
+    out.push(line);
+  });
+  return out;
+}
+/* the logo as a black-and-white picture the printer understands (GS v 0) */
+function logoRaster(maxW) {
+  return new Promise(res => {
+    const im = new Image();
+    im.onload = function () {
+      try {
+        const w = Math.min(maxW, im.naturalWidth || maxW), h = Math.max(1, Math.round(w * (im.naturalHeight || w) / (im.naturalWidth || w)));
+        const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+        const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, w, h); cx.drawImage(im, 0, 0, w, h);
+        const px = cx.getImageData(0, 0, w, h).data, wb = Math.ceil(w / 8), out = [0x1d, 0x76, 0x30, 0, wb & 255, wb >> 8, h & 255, h >> 8];
+        for (let y = 0; y < h; y++) for (let bx = 0; bx < wb; bx++) {
+          let v = 0;
+          for (let k = 0; k < 8; k++) { const x = bx * 8 + k; if (x < w) { const i = (y * w + x) * 4; if (px[i + 3] > 40 && (px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11) < 150) v |= 0x80 >> k; } }
+          out.push(v);
+        }
+        res(out);
+      } catch (e) { res(null); }
+    };
+    im.onerror = function () { res(null); };
+    im.src = LOGO.mono;
+  });
+}
+/* turns the printable receipt (the same HTML as the print preview) into printer commands */
+async function htmlToEsc(html, cols, withLogo) {
+  const root = document.createElement('div'); root.innerHTML = html;
+  const logo = withLogo && /rlogo/.test(html) ? await logoRaster(cols > 32 ? 300 : 200) : null;
+  const b = [0x1b, 0x40, 0x1b, 0x74, 0], put = a => { for (let i = 0; i < a.length; i++) b.push(a[i]); };
+  const line = t => { const a = asciiOf(t); for (let i = 0; i < a.length; i++) b.push(a.charCodeAt(i)); b.push(10); };
+  const style = (bold, tall) => put([0x1b, 0x21, (bold ? 8 : 0) | (tall ? 16 : 0)]), align = n => put([0x1b, 0x61, n]);
+  const row = (l, r, ind) => {
+    l = asciiOf(l).trim(); r = asciiOf(r).trim(); ind = ind || 0;
+    const w = cols - ind, pad = ' '.repeat(ind);
+    if (!r) { wrapText(l, w).forEach(x => line(pad + x)); return; }
+    const ls = wrapText(l, Math.max(1, w - r.length - 1));
+    ls.forEach((x, i) => line(pad + (i === ls.length - 1 ? x + ' '.repeat(Math.max(1, w - x.length - r.length)) + r : x)));
+  };
+  let first = true, logoDone = false;
+  const walk = el => Array.prototype.forEach.call(el.children, c => {
+    const cl = c.classList, tag = c.tagName.toLowerCase();
+    if (tag === 'hr') line('-'.repeat(cols));
+    else if (tag === 'img') { if (cl.contains('rlogo') && logo && !logoDone) { logoDone = true; align(1); put(logo); b.push(10); align(0); } }
+    else if (tag === 'svg' || tag === 'style' || tag === 'script') return;
+    else if (cl.contains('rlogo') || (!c.querySelector('div') && c.querySelector('img.rlogo'))) { if (logo && !logoDone) { logoDone = true; align(1); put(logo); b.push(10); align(0); } }
+    else if (cl.contains('rcpt')) { if (!first) put([10, 10, 10]); first = false; walk(c); }
+    else if (cl.contains('r-row') || cl.contains('r-mod')) {
+      const sp = c.children, tot = cl.contains('r-tot');
+      style(tot, tot); row(sp[0] ? sp[0].textContent : c.textContent, sp[1] ? sp[1].textContent : '', cl.contains('r-mod') ? 2 : 0); style(0, 0);
+    }
+    else if (cl.contains('r-note')) wrapText(asciiOf(c.textContent).trim(), cols - 2).forEach(x => line('  ' + x));
+    else if (c.querySelector('div')) walk(c);
+    else {
+      const t = c.textContent.trim(); if (!t) return;
+      const ctr = cl.contains('c'), big = cl.contains('shop');
+      if (ctr) align(1); style(big, big);
+      wrapText(asciiOf(t), cols).forEach(x => line(x));
+      style(0, 0); align(0);
+    }
+  });
+  walk(root);
+  put([10, 10, 10, 10]);
+  return new Uint8Array(b);
+}
+function btErrText(e) {
+  const n = e && e.name, m = e && e.message;
+  if (m === 'NOBT') return 'This browser cannot connect to Bluetooth printers. Use Chrome on Android or a computer.';
+  if (n === 'NotFoundError' && /cancel/i.test(m || '')) return 'No printer chosen.';
+  if (n === 'NotFoundError') return 'The printer did not offer a way to print. Is it switched on and close by?';
+  if (n === 'SecurityError' || n === 'NotAllowedError') return 'Bluetooth is blocked. Allow it for this site in the browser.';
+  if (n === 'NetworkError') return 'Could not reach the printer. Switch it on and keep it close.';
+  return 'Bluetooth printing failed' + (m ? ' (' + m + ')' : '') + '.';
+}
+async function btConnect(forceChoose) {
+  if (!navigator.bluetooth) throw new Error('NOBT');
+  if (!forceChoose && BT.ch && BT.dev && BT.dev.gatt && BT.dev.gatt.connected) return BT.ch;
+  let dev = forceChoose ? null : BT.dev;
+  if (!dev && !forceChoose && navigator.bluetooth.getDevices && settings.btName) {
+    try { dev = (await navigator.bluetooth.getDevices()).find(d => d.name === settings.btName) || null; } catch (e) { dev = null; }
+  }
+  if (!dev) dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: BT_SERVICES });
+  if (BT.dev !== dev) { BT.dev = dev; dev.addEventListener('gattserverdisconnected', function () { BT.ch = null; }); }
+  const gatt = await dev.gatt.connect();
+  let pick = null;
+  const svcs = await gatt.getPrimaryServices();
+  for (let i = 0; i < svcs.length && !pick; i++) {
+    let chs = []; try { chs = await svcs[i].getCharacteristics(); } catch (e) { chs = []; }
+    pick = chs.find(c => c.properties.writeWithoutResponse || c.properties.write) || null;
+  }
+  if (!pick) throw Object.assign(new Error('no write channel'), { name: 'NotFoundError' });
+  BT.ch = pick; if (dev.name && settings.btName !== dev.name) { settings.btName = dev.name; saveSettings(); }
+  return pick;
+}
+async function btSend(ch, bytes) {
+  let size = 100, i = 0, retried = false;
+  while (i < bytes.length) {
+    const part = bytes.slice(i, i + size);
+    try { if (ch.properties.writeWithoutResponse && ch.writeValueWithoutResponse) await ch.writeValueWithoutResponse(part); else await ch.writeValue(part); }
+    catch (e) { if (!retried) { retried = true; size = 20; await sleep(100); continue; } throw e; }
+    i += part.length; await sleep(size > 20 ? 25 : 12);
+  }
+}
+async function btPrintHTML(html) {
+  const bytes = await htmlToEsc(html, settings.paper === '80' ? 48 : 32, settings.printLogo !== false);
+  let ch = await btConnect(false);
+  try { await btSend(ch, bytes); }
+  catch (e) { BT.ch = null; ch = await btConnect(false); await btSend(ch, bytes); }
+}
+function browserPrint(html) {
   const r = $('#receipt');
   r.className = 'w' + settings.paper;
   r.innerHTML = html;
+  let st = $('#pg-style'); if (!st) { st = document.createElement('style'); st.id = 'pg-style'; document.head.appendChild(st); }
+  st.textContent = '@media print{@page{margin:0;size:' + (settings.paper === 'A4' ? 'A4' : settings.paper + 'mm auto') + '}}';
   window.print();
+}
+function printHTML(html) {
+  if (settings.printMode === 'bt' && settings.paper !== 'A4') {
+    btPrintHTML(html).then(function () { toast('Sent to printer'); }, function (e) {
+      toast(btErrText(e));
+      if (!(e && e.name === 'NotFoundError' && /cancel/i.test(e.message || ''))) browserPrint(html);
+    });
+    return;
+  }
+  browserPrint(html);
+}
+async function btPair() {
+  try { await btConnect(true); toast('Connected to ' + (BT.dev && BT.dev.name || 'printer')); if (ui.tab === 'settings') renderSettings(); }
+  catch (e) { toast(btErrText(e)); }
 }
 
 /* =====================================================================
@@ -5298,6 +5440,23 @@ const GUIDE = [
     '<li>Missed a few days? Open Send data to owner and choose Last 7 days (or more) before sending.</li>' +
     '<li>After the owner merges, the Team attendance board and Reports include the new data.</li></ul>' +
     '<p style="margin-top:10px"><button class="btn primary" data-act="send-data">Open Send data to owner</button></p>' },
+  { id: 'print', t: 'Printing receipts (Officom OC PT210)', h:
+    '<p>The PT210 prints on 58 mm paper (48 mm printed width). There are two ways to print. Try <b>A</b> first.</p>' +
+    '<h4>A. Straight from the app over Bluetooth (Chrome on Android or a computer)</h4><ol>' +
+    '<li>Switch the printer on and keep it near the phone.</li>' +
+    '<li>Owner: Settings → Receipt. Set <b>Paper</b> to 58 mm thermal and <b>Print using</b> to Bluetooth printer.</li>' +
+    '<li>Tap <b>Connect Bluetooth printer</b> and pick the printer from the list (its name often starts with PT, BT, MPT or Printer). Allow Bluetooth if the browser asks.</li>' +
+    '<li>Tap <b>Test print</b>. If a receipt comes out, you are done. Every Print receipt button now prints straight away.</li>' +
+    '<li>Each new session the browser may ask you to pick the printer again. This is normal.</li></ol>' +
+    '<h4>B. Through the phone’s print window (if A cannot find the printer)</h4><ol>' +
+    '<li>Install a Bluetooth print app that adds a print service to Android, for example RawBT (free), and pair the printer in it.</li>' +
+    '<li>In the app set <b>Print using</b> to Print window, tap Print receipt, and choose the printer or RawBT in the list.</li></ol>' +
+    '<h4>If it does not work</h4><ul>' +
+    '<li><b>iPhone / iPad:</b> Safari cannot print over Bluetooth directly. Use a browser that supports Web Bluetooth (such as Bluefy), or the printer’s own app.</li>' +
+    '<li><b>Printer not in the list:</b> some PT210 units use older Bluetooth that browsers cannot see. Use option B.</li>' +
+    '<li><b>Blank or garbled paper:</b> check the paper roll faces the right way (heat side out) and that Paper is set to 58 mm.</li>' +
+    '<li><b>Peso sign:</b> the printer cannot draw ₱, so Bluetooth receipts show P instead (for example P120.00).</li>' +
+    '<li>Logo too dark or slow? Turn off “Print the Crema logo” in Settings → Receipt.</li></ul>' },
   { id: 'day', t: 'A normal day, step by step', h:
     '<ol><li><b>Sign in</b> with your name and 4-digit PIN. Forgot it? Tap Forgot PIN and a manager will set a new one.</li>' +
     '<li><b>Clock in</b> from the menu under your name (top right).</li>' +
@@ -6021,7 +6180,9 @@ function importSync(files) {
     const good = rs.filter(r => r.d), bad = rs.filter(r => !r.d);
     const notes = bad.map(b => (b.name + ': ' + (b.kind !== 'sync' && KIND_HELP[b.kind] ? KIND_HELP[b.kind] : b.err)));
     if (!good.length) { toast(notes[0] || 'Nothing to merge'); return; }
-    const n = k => good.reduce((a, r) => a + (r.d[k] || []).length, 0);
+    const have = { orders: orders, expenses: expenses, shifts: shifts };
+    const n = k => { const seen = {}; return good.reduce((a, r) => a + (r.d[k] || []).filter(x => { const key = k + (x && x.id); if (!x || !x.id || seen[key] || (have[k] || []).some(y => y.id === x.id)) return false; seen[key] = 1; return true; }).length, 0); };
+    if (!n('orders') && !n('expenses') && !n('shifts') && !good.some(r => (r.d.timeclock || []).length || (r.d.stocklog || []).length)) { toast('Nothing new: everything in ' + (good.length > 1 ? 'those files' : 'that file') + ' is already here.' + (notes.length ? ' ' + notes.join(' ') : '')); return; }
     const who = good.map(r => r.d.sentBy || r.name).filter((x, i, a) => a.indexOf(x) === i).join(', ');
     const msg = 'Add ' + n('orders') + ' orders, ' + n('expenses') + ' expenses and ' + n('shifts') + ' shifts from ' + good.length + ' file(s) (' + who + ')? Records you already have are skipped.' + (notes.length ? ' Skipped: ' + notes.join(' ') : '');
     if (await confirmBox(msg, 'Add records', false)) { good.forEach(r => syncMerge(r.d)); if (ui.tab === 'settings') renderSettings(); }
@@ -6608,6 +6769,9 @@ function renderSettings() {
       '<label class="f"><span>Footer message</span><input data-setting="footer" value="' + esc(S.footer) + '"></label>' +
       ck('printLogo', S.printLogo !== false, 'Print the Crema logo at the top of receipts') +
       '<label class="f"><span>Paper</span><select data-setting="paper"><option value="58"' + (S.paper === '58' ? ' selected' : '') + '>58 mm thermal</option><option value="80"' + (S.paper === '80' ? ' selected' : '') + '>80 mm thermal</option><option value="A4"' + (S.paper === 'A4' ? ' selected' : '') + '>A4 / inkjet</option></select></label>' +
+      '<label class="f"><span>Print using</span><select data-setting="printMode"><option value="browser"' + (S.printMode !== 'bt' ? ' selected' : '') + '>Print window (any printer or print app)</option><option value="bt"' + (S.printMode === 'bt' ? ' selected' : '') + '>Bluetooth printer, straight from the app</option></select></label>' +
+      '<div class="btnrow"><button class="btn" data-act="bt-pair">Connect Bluetooth printer</button><button class="btn" data-act="bt-test">Test print</button></div>' +
+      '<p class="muted small" style="margin:6px 0 10px">' + (navigator.bluetooth ? (S.btName ? 'Last printer: ' + esc(S.btName) + '. ' : 'No printer connected yet. ') : 'This browser has no Bluetooth printing (use Chrome on Android or a computer). ') + 'For the Officom OC PT210 choose 58 mm thermal paper. It prints 32 characters per line.</p>' +
       '<div class="preview" id="rc-preview"></div>') +
     box('Tax and charges',
       ck('tax.enabled', S.tax.enabled, 'Show tax on orders and receipts') +
@@ -7038,6 +7202,8 @@ const handlers = {
   'send-data': () => { closeModal(); openSendData(); },
   'sd-go': () => sendDataGo(),
   'sd-quick': () => sendDataGo('today'),
+  'bt-pair': () => btPair(),
+  'bt-test': () => printHTML(receiptHTML(sampleOrder())),
   'att-prev': () => { attWeek--; refreshAttendance(); },
   'att-next': () => { if (attWeek < 0) attWeek++; refreshAttendance(); },
   'att-now': () => { attWeek = 0; refreshAttendance(); },
