@@ -2849,7 +2849,7 @@ if (!loadedSettings.v || loadedSettings.v < 6) {
 }
 
 let me = null;                                       /* the person signed in */
-const APP_VERSION = 'v44 · 10 Dec 2026';
+const APP_VERSION = 'v45 · 10 Dec 2026';
 let installEvt = null, wakeLock = null, wakePending = false;   /* phone install prompt and screen-awake state */
 const isManager = () => !!me && me.role === 'manager';
 /* Roles: what each kind of staff member can do */
@@ -3859,46 +3859,63 @@ function logoRaster(maxW) {
 async function htmlToEsc(html, cols, withLogo, minCm) {
   const root = document.createElement('div'); root.innerHTML = html;
   const logo = withLogo && /rlogo/.test(html) ? await logoRaster(cols > 32 ? 300 : 200) : null;
-  /* line spacing is fixed at 30 dots (3.75 mm at 203 dpi) so the length of the paper can be worked out */
-  const b = [0x1b, 0x40, 0x1b, 0x74, 0, 0x1b, 0x33, 30], put = a => { for (let i = 0; i < a.length; i++) b.push(a[i]); };
-  let dots = 0, tall = false;
-  const line = t => { const a = asciiOf(t); for (let i = 0; i < a.length; i++) b.push(a.charCodeAt(i)); b.push(10); dots += tall ? 54 : 30; };
-  const style = (bold, big) => { tall = !!big; put([0x1b, 0x21, (bold ? 8 : 0) | (big ? 16 : 0)]); }, align = n => put([0x1b, 0x61, n]);
-  const row = (l, r, ind) => {
-    l = asciiOf(l).trim(); r = asciiOf(r).trim(); ind = ind || 0;
-    const w = cols - ind, pad = ' '.repeat(ind);
-    if (!r) { wrapText(l, w).forEach(x => line(pad + x)); return; }
-    const ls = wrapText(l, Math.max(1, w - r.length - 1));
-    ls.forEach((x, i) => line(pad + (i === ls.length - 1 ? x + ' '.repeat(Math.max(1, w - x.length - r.length)) + r : x)));
+  const TAIL = 90, want = Math.round((minCm || 0) * 10 / 25.4 * 203);
+  /* e = extra dots between lines, pad = extra dots above and below each divider, top = blank at the very top.
+     Line spacing is set explicitly (30 dots = 3.75 mm at 203 dpi) so the length of the paper can be worked out. */
+  const build = (e, pad, top) => {
+    const b = [0x1b, 0x40, 0x1b, 0x74, 0, 0x1b, 0x33, Math.min(255, 30 + e)], put = a => { for (let i = 0; i < a.length; i++) b.push(a[i]); };
+    let dots = 0, tall = false, nLines = 0, hrs = 0;
+    const feedDots = n => { dots += n; while (n > 0) { const k = Math.min(255, n); put([0x1b, 0x4a, k]); n -= k; } };
+    const line = t => { const a = asciiOf(t); for (let i = 0; i < a.length; i++) b.push(a.charCodeAt(i)); b.push(10); dots += (tall ? 54 : 30) + e; nLines++; };
+    const style = (bold, big) => { tall = !!big; put([0x1b, 0x21, (bold ? 8 : 0) | (big ? 16 : 0)]); }, align = n => put([0x1b, 0x61, n]);
+    const row = (l, r, ind) => {
+      l = asciiOf(l).trim(); r = asciiOf(r).trim(); ind = ind || 0;
+      const w = cols - ind, sp = ' '.repeat(ind);
+      if (!r) { wrapText(l, w).forEach(x => line(sp + x)); return; }
+      const ls = wrapText(l, Math.max(1, w - r.length - 1));
+      ls.forEach((x, i) => line(sp + (i === ls.length - 1 ? x + ' '.repeat(Math.max(1, w - x.length - r.length)) + r : x)));
+    };
+    const putLogo = () => { align(1); put(logo); b.push(10); dots += (logo[6] | logo[7] << 8) + 30 + e; nLines++; align(0); };
+    let first = true, logoDone = false;
+    if (top > 0) feedDots(top);
+    const walk = el => Array.prototype.forEach.call(el.children, c => {
+      const cl = c.classList, tag = c.tagName.toLowerCase();
+      if (tag === 'hr') { hrs++; if (pad) feedDots(pad); line('-'.repeat(cols)); if (pad) feedDots(pad); }
+      else if (tag === 'img') { if (cl.contains('rlogo') && logo && !logoDone) { logoDone = true; putLogo(); } }
+      else if (tag === 'svg' || tag === 'style' || tag === 'script') return;
+      else if (cl.contains('rlogo') || (!c.querySelector('div') && c.querySelector('img.rlogo'))) { if (logo && !logoDone) { logoDone = true; putLogo(); } }
+      else if (cl.contains('rcpt')) { if (!first) feedDots(90); first = false; walk(c); }
+      else if (cl.contains('r-row') || cl.contains('r-mod')) {
+        const sp = c.children, tot = cl.contains('r-tot');
+        style(tot, tot); row(sp[0] ? sp[0].textContent : c.textContent, sp[1] ? sp[1].textContent : '', cl.contains('r-mod') ? 2 : 0); style(0, 0);
+      }
+      else if (cl.contains('r-note')) wrapText(asciiOf(c.textContent).trim(), cols - 2).forEach(x => line('  ' + x));
+      else if (c.querySelector('div')) walk(c);
+      else {
+        const t = c.textContent.trim(); if (!t) return;
+        const ctr = cl.contains('c'), big = cl.contains('shop');
+        if (ctr) align(1); style(big, big);
+        wrapText(asciiOf(t), cols).forEach(x => line(x));
+        style(0, 0); align(0);
+      }
+    });
+    walk(root);
+    feedDots(TAIL);
+    return { bytes: new Uint8Array(b), dots: dots, nLines: nLines, hrs: hrs };
   };
-  let first = true, logoDone = false;
-  const walk = el => Array.prototype.forEach.call(el.children, c => {
-    const cl = c.classList, tag = c.tagName.toLowerCase();
-    if (tag === 'hr') line('-'.repeat(cols));
-    else if (tag === 'img') { if (cl.contains('rlogo') && logo && !logoDone) { logoDone = true; align(1); put(logo); b.push(10); dots += (logo[6] | logo[7] << 8) + 30; align(0); } }
-    else if (tag === 'svg' || tag === 'style' || tag === 'script') return;
-    else if (cl.contains('rlogo') || (!c.querySelector('div') && c.querySelector('img.rlogo'))) { if (logo && !logoDone) { logoDone = true; align(1); put(logo); b.push(10); dots += (logo[6] | logo[7] << 8) + 30; align(0); } }
-    else if (cl.contains('rcpt')) { if (!first) { put([10, 10, 10]); dots += 90; } first = false; walk(c); }
-    else if (cl.contains('r-row') || cl.contains('r-mod')) {
-      const sp = c.children, tot = cl.contains('r-tot');
-      style(tot, tot); row(sp[0] ? sp[0].textContent : c.textContent, sp[1] ? sp[1].textContent : '', cl.contains('r-mod') ? 2 : 0); style(0, 0);
-    }
-    else if (cl.contains('r-note')) wrapText(asciiOf(c.textContent).trim(), cols - 2).forEach(x => line('  ' + x));
-    else if (c.querySelector('div')) walk(c);
-    else {
-      const t = c.textContent.trim(); if (!t) return;
-      const ctr = cl.contains('c'), big = cl.contains('shop');
-      if (ctr) align(1); style(big, big);
-      wrapText(asciiOf(t), cols).forEach(x => line(x));
-      style(0, 0); align(0);
-    }
-  });
-  walk(root);
-  /* keep every receipt at least minCm long (so short ones stay the same size); long ones just run on */
-  const want = Math.round((minCm || 0) * 10 / 25.4 * 203), tail = 120;
-  let feed = Math.max(tail, want - dots);
-  while (feed > 0) { const n = Math.min(255, feed); put([0x1b, 0x4a, n]); feed -= n; }
-  return new Uint8Array(b);
+  let r = build(0, 0, 0), slack = want - r.dots;
+  if (slack > 0 && r.nLines) {
+    /* spread the spare paper through the receipt (between lines, around dividers) so nothing is left blank after the footer */
+    const e = Math.min(12, Math.floor(slack / r.nLines)); slack -= e * r.nLines;
+    let pad = 0, top = 0;
+    if (r.hrs) { pad = Math.floor(slack / (2 * r.hrs)); slack -= pad * 2 * r.hrs; }
+    top = Math.max(0, slack);
+    if (pad > 60 && r.hrs) { /* a lot of spare room: give most of it to the top as well so it looks balanced */ const keep = 60; top += (pad - keep) * 2 * r.hrs; pad = keep; }
+    r = build(e, pad, top);
+    const rest = want - r.dots;
+    if (rest > 0) { const b2 = Array.prototype.slice.call(r.bytes), n = rest; let k = n; while (k > 0) { const m = Math.min(255, k); b2.splice(b2.length, 0, 0x1b, 0x4a, m); k -= m; } return new Uint8Array(b2); }
+  }
+  return r.bytes;
 }
 function btErrText(e) {
   const n = e && e.name, m = e && e.message;
@@ -3949,7 +3966,7 @@ function browserPrint(html) {
   r.className = 'w' + settings.paper;
   r.innerHTML = html;
   let st = $('#pg-style'); if (!st) { st = document.createElement('style'); st.id = 'pg-style'; document.head.appendChild(st); }
-  st.textContent = '@media print{@page{margin:0;size:' + (settings.paper === 'A4' ? 'A4' : settings.paper + 'mm auto') + '}' + (settings.paper === 'A4' || !minLenCm() ? '' : '#receipt .rcpt{min-height:' + (minLenCm() * 10) + 'mm;box-sizing:border-box}') + '}';
+  st.textContent = '@media print{@page{margin:0;size:' + (settings.paper === 'A4' ? 'A4' : settings.paper + 'mm auto') + '}' + (settings.paper === 'A4' || !minLenCm() ? '' : '#receipt .rcpt{min-height:' + (minLenCm() * 10) + 'mm;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;padding-bottom:3mm}') + '}';
   window.print();
 }
 function printHTML(html) {
@@ -6776,7 +6793,7 @@ function renderSettings() {
       ck('printLogo', S.printLogo !== false, 'Print the Crema logo at the top of receipts') +
       '<label class="f"><span>Paper</span><select data-setting="paper"><option value="58"' + (S.paper === '58' ? ' selected' : '') + '>58 mm thermal</option><option value="80"' + (S.paper === '80' ? ' selected' : '') + '>80 mm thermal</option><option value="A4"' + (S.paper === 'A4' ? ' selected' : '') + '>A4 / inkjet</option></select></label>' +
       '<label class="f"><span>Print using</span><select data-setting="printMode"><option value="browser"' + (S.printMode !== 'bt' ? ' selected' : '') + '>Print window (any printer or print app)</option><option value="bt"' + (S.printMode === 'bt' ? ' selected' : '') + '>Bluetooth printer, straight from the app</option></select></label>' +
-      '<label class="f"><span>Shortest receipt</span><select data-setting="minLenCm" data-num="1">' + [0, 8, 9, 10, 11, 12, 13, 15].map(v => '<option value="' + v + '"' + (Number(S.minLenCm == null ? 11 : S.minLenCm) === v ? ' selected' : '') + '>' + (v ? v + ' cm' : 'No minimum (as short as the order)') + '</option>').join('') + '</select></label><p class="muted small" style="margin:-4px 0 8px">Short receipts are padded with blank paper to this length. Longer orders print longer. Bluetooth length is an estimate. If it comes out too short or long, pick a different value.</p>' +
+      '<label class="f"><span>Shortest receipt</span><select data-setting="minLenCm" data-num="1">' + [0, 8, 9, 10, 11, 12, 13, 15].map(v => '<option value="' + v + '"' + (Number(S.minLenCm == null ? 11 : S.minLenCm) === v ? ' selected' : '') + '>' + (v ? v + ' cm' : 'No minimum (as short as the order)') + '</option>').join('') + '</select></label><p class="muted small" style="margin:-4px 0 8px">Short receipts are spaced out to this length, with no blank paper after the footer. Longer orders print longer. Bluetooth length is an estimate. If it comes out too short or long, pick a different value.</p>' +
       '<div class="btnrow"><button class="btn" data-act="bt-pair">Connect Bluetooth printer</button><button class="btn" data-act="bt-test">Test print</button></div>' +
       '<p class="muted small" style="margin:6px 0 10px">' + (navigator.bluetooth ? (S.btName ? 'Last printer: ' + esc(S.btName) + '. ' : 'No printer connected yet. ') : 'This browser has no Bluetooth printing (use Chrome on Android or a computer). ') + 'For the Officom OC PT210 choose 58 mm thermal paper. It prints 32 characters per line.</p>' +
       '<div class="preview" id="rc-preview"></div>') +
