@@ -2793,7 +2793,7 @@ let aireports = load(KEY.aireports, []).filter(r => r && typeof r.raw === 'strin
 const saveAIReports = () => save(KEY.aireports, aireports);
 let settings = Object.assign({
   shopName: 'Crema Coffee & Ice Cream', address: '', phone: '', tin: '',
-  footer: 'Thank you! See you again.', paper: '58', rcptFormat: 'standard', slipQR: true, slipQRLast: false, igHandle: 'crema.icecreamcafe', minLenCm: 11, printMode: 'browser', btName: '',
+  footer: 'Thank you! See you again.', paper: '58', rcptFormat: 'standard', slipQR: true, slipQRLast: false, igHandle: 'crema.icecreamcafe', minLenCm: 11, tearMm: 18, printMode: 'browser', btName: '',
   locations: ['Main Café'], location: 'Main Café',
   serviceCharge: 0, requireShift: true,
   splitPay: true, requireName: false, allowDiscounts: true, trackStock: true, rush: false,
@@ -2850,7 +2850,7 @@ if (!loadedSettings.v || loadedSettings.v < 6) {
 }
 
 let me = null;                                       /* the person signed in */
-const APP_VERSION = 'v46 · 11 Dec 2026';
+const APP_VERSION = 'v47 · 11 Dec 2026';
 let installEvt = null, wakeLock = null, wakePending = false;   /* phone install prompt and screen-awake state */
 const isManager = () => !!me && me.role === 'manager';
 /* Roles: what each kind of staff member can do */
@@ -3837,6 +3837,7 @@ function showReceipt(o, justPaid) {
 const BT = { dev: null, ch: null };
 const BT_SERVICES = ['000018f0-0000-1000-8000-00805f9b34fb', '0000ff00-0000-1000-8000-00805f9b34fb', '0000fee7-0000-1000-8000-00805f9b34fb', 'e7810a71-73ae-499d-8c15-faa9aef0c3f2', '49535343-fe7d-4ae5-8fa9-9fafd205e455', '0000ffe0-0000-1000-8000-00805f9b34fb', '0000ae30-0000-1000-8000-00805f9b34fb', '0000fff0-0000-1000-8000-00805f9b34fb', '0000ffb0-0000-1000-8000-00805f9b34fb', '0000af30-0000-1000-8000-00805f9b34fb'];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const tearMm = () => { const v = settings.tearMm == null ? 18 : Number(settings.tearMm); return isNaN(v) || v < 0 ? 0 : Math.min(v, 40); };
 const minLenCm = () => { const v = settings.minLenCm == null ? 11 : Number(settings.minLenCm); return isNaN(v) || v < 0 ? 0 : Math.min(v, 40); };
 function asciiOf(t) {
   return String(t == null ? '' : t).replace(/₱/g, 'P').replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/[–—]/g, '-').replace(/[·•]/g, '-').replace(/×/g, 'x').replace(/…/g, '...').replace(/ /g, ' ')
@@ -3893,11 +3894,11 @@ function qrRaster(text, maxDots) {
   } catch (e) { return null; }
 }
 /* turns the printable receipt (the same HTML as the print preview) into printer commands */
-async function htmlToEsc(html, cols, withLogo, minCm) {
+async function htmlToEsc(html, cols, withLogo, minCm, tearMillis) {
   const root = document.createElement('div'); root.innerHTML = html;
   const logo = withLogo && /rlogo/.test(html) ? await logoRaster(cols > 32 ? 300 : 200) : null;
   if (/class="rcpt slip"/.test(html)) minCm = 0;   /* slips are small tickets, so no minimum length */
-  const TAIL = 90, want = Math.round((minCm || 0) * 10 / 25.4 * 203);
+  const TAIL = Math.round((tearMillis == null ? 18 : tearMillis) / 25.4 * 203), want = Math.round((minCm || 0) * 10 / 25.4 * 203);   /* TAIL = blank paper after the last line, for tearing */
   /* e = extra dots between lines, pad = extra dots above and below each divider, top = blank at the very top.
      Line spacing is set explicitly (30 dots = 3.75 mm at 203 dpi) so the length of the paper can be worked out. */
   const build = (e, pad, top) => {
@@ -3924,7 +3925,7 @@ async function htmlToEsc(html, cols, withLogo, minCm) {
       else if (tag === 'svg' || tag === 'style' || tag === 'script') return;
       else if (c.getAttribute('data-qr')) putQR(c.getAttribute('data-qr'));
       else if (cl.contains('rlogo') || (!c.querySelector('div') && c.querySelector('img.rlogo'))) { if (logo && !logoDone) { logoDone = true; putLogo(); } }
-      else if (cl.contains('rcpt')) { if (!first) feedDots(90); first = false; walk(c); }
+      else if (cl.contains('rcpt')) { if (!first) feedDots(TAIL); first = false; walk(c); }
       else if (cl.contains('r-row') || cl.contains('r-mod')) {
         const sp = c.children, tot = cl.contains('r-tot');
         style(tot, tot); row(sp[0] ? sp[0].textContent : c.textContent, sp[1] ? sp[1].textContent : '', cl.contains('r-mod') ? 2 : 0); style(0, 0);
@@ -3943,7 +3944,7 @@ async function htmlToEsc(html, cols, withLogo, minCm) {
     feedDots(TAIL);
     return { bytes: new Uint8Array(b), dots: dots, nLines: nLines, hrs: hrs };
   };
-  let r = build(0, 0, 0), slack = want - r.dots;
+  let r = build(0, 0, 0), slack = want - (r.dots - TAIL);
   if (slack > 0 && r.nLines) {
     /* spread the spare paper through the receipt (between lines, around dividers) so nothing is left blank after the footer */
     const e = Math.min(12, Math.floor(slack / r.nLines)); slack -= e * r.nLines;
@@ -3952,7 +3953,7 @@ async function htmlToEsc(html, cols, withLogo, minCm) {
     top = Math.max(0, slack);
     if (pad > 60 && r.hrs) { /* a lot of spare room: give most of it to the top as well so it looks balanced */ const keep = 60; top += (pad - keep) * 2 * r.hrs; pad = keep; }
     r = build(e, pad, top);
-    const rest = want - r.dots;
+    const rest = want - (r.dots - TAIL);
     if (rest > 0) { const b2 = Array.prototype.slice.call(r.bytes), n = rest; let k = n; while (k > 0) { const m = Math.min(255, k); b2.splice(b2.length, 0, 0x1b, 0x4a, m); k -= m; } return new Uint8Array(b2); }
   }
   return r.bytes;
@@ -3996,7 +3997,7 @@ async function btSend(ch, bytes) {
   }
 }
 async function btPrintHTML(html) {
-  const bytes = await htmlToEsc(html, settings.paper === '80' ? 48 : 32, settings.printLogo !== false, minLenCm());
+  const bytes = await htmlToEsc(html, settings.paper === '80' ? 48 : 32, settings.printLogo !== false, minLenCm(), tearMm());
   let ch = await btConnect(false);
   try { await btSend(ch, bytes); }
   catch (e) { BT.ch = null; ch = await btConnect(false); await btSend(ch, bytes); }
@@ -4006,7 +4007,7 @@ function browserPrint(html) {
   r.className = 'w' + settings.paper;
   r.innerHTML = html;
   let st = $('#pg-style'); if (!st) { st = document.createElement('style'); st.id = 'pg-style'; document.head.appendChild(st); }
-  st.textContent = '@media print{@page{margin:0;size:' + (settings.paper === 'A4' ? 'A4' : settings.paper + 'mm auto') + '}' + (settings.paper === 'A4' || !minLenCm() ? '' : '#receipt .rcpt:not(.slip){min-height:' + (minLenCm() * 10) + 'mm;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;padding-bottom:3mm}') + '}';
+  st.textContent = '@media print{@page{margin:0;size:' + (settings.paper === 'A4' ? 'A4' : settings.paper + 'mm auto') + '}' + (settings.paper === 'A4' ? '' : '#receipt .rcpt{box-sizing:border-box;padding-bottom:' + tearMm() + 'mm}' + (minLenCm() ? '#receipt .rcpt:not(.slip){min-height:' + (minLenCm() * 10 + tearMm()) + 'mm;display:flex;flex-direction:column;justify-content:space-between}' : '')) + '}';
   window.print();
 }
 function printHTML(html) {
@@ -5520,7 +5521,7 @@ const GUIDE = [
     '<li><b>Printer not in the list:</b> some PT210 units use older Bluetooth that browsers cannot see. Use option B.</li>' +
     '<li><b>Blank or garbled paper:</b> check the paper roll faces the right way (heat side out) and that Paper is set to 58 mm.</li>' +
     '<li><b>Peso sign:</b> the printer cannot draw ₱, so Bluetooth receipts show P instead (for example P120.00).</li>' +
-    '<li><b>Cup slips:</b> Settings → Receipt → Receipt format. This prints one small slip per item (Item 1 of 3, name, add-ons, time, order type) with an Instagram QR code, to stick on cups. Tear or cut at the dotted line between slips.</li><li><b>Receipt length:</b> every receipt is at least 11 cm long so they all look the same. Change it in Settings → Receipt → Shortest receipt. Longer orders print longer automatically.</li><li>Logo too dark or slow? Turn off “Print the Crema logo” in Settings → Receipt.</li></ul>' },
+    '<li><b>Cup slips:</b> Settings → Receipt → Receipt format. This prints one small slip per item (Item 1 of 3, name, add-ons, time, order type) with an Instagram QR code, to stick on cups. Tear or cut at the dotted line between slips.</li><li><b>Tear space:</b> every receipt, slip and report leaves about 18 mm of blank paper after the last line so you can tear without cutting the text. Change it in Settings → Receipt → Blank paper below.</li><li><b>Receipt length:</b> every receipt is at least 11 cm long so they all look the same. Change it in Settings → Receipt → Shortest receipt. Longer orders print longer automatically.</li><li>Logo too dark or slow? Turn off “Print the Crema logo” in Settings → Receipt.</li></ul>' },
   { id: 'day', t: 'A normal day, step by step', h:
     '<ol><li><b>Sign in</b> with your name and 4-digit PIN. Forgot it? Tap Forgot PIN and a manager will set a new one.</li>' +
     '<li><b>Clock in</b> from the menu under your name (top right).</li>' +
@@ -6836,7 +6837,7 @@ function renderSettings() {
       ck('printLogo', S.printLogo !== false, 'Print the Crema logo at the top of receipts (standard format)') +
       '<label class="f"><span>Paper</span><select data-setting="paper"><option value="58"' + (S.paper === '58' ? ' selected' : '') + '>58 mm thermal</option><option value="80"' + (S.paper === '80' ? ' selected' : '') + '>80 mm thermal</option><option value="A4"' + (S.paper === 'A4' ? ' selected' : '') + '>A4 / inkjet</option></select></label>' +
       '<label class="f"><span>Print using</span><select data-setting="printMode"><option value="browser"' + (S.printMode !== 'bt' ? ' selected' : '') + '>Print window (any printer or print app)</option><option value="bt"' + (S.printMode === 'bt' ? ' selected' : '') + '>Bluetooth printer, straight from the app</option></select></label>' +
-      '<label class="f"><span>Shortest receipt</span><select data-setting="minLenCm" data-num="1">' + [0, 8, 9, 10, 11, 12, 13, 15].map(v => '<option value="' + v + '"' + (Number(S.minLenCm == null ? 11 : S.minLenCm) === v ? ' selected' : '') + '>' + (v ? v + ' cm' : 'No minimum (as short as the order)') + '</option>').join('') + '</select></label><p class="muted small" style="margin:-4px 0 8px">Short receipts are spaced out to this length, with no blank paper after the footer. Longer orders print longer. Bluetooth length is an estimate. If it comes out too short or long, pick a different value.</p>' +
+      '<label class="f"><span>Shortest receipt</span><select data-setting="minLenCm" data-num="1">' + [0, 8, 9, 10, 11, 12, 13, 15].map(v => '<option value="' + v + '"' + (Number(S.minLenCm == null ? 11 : S.minLenCm) === v ? ' selected' : '') + '>' + (v ? v + ' cm' : 'No minimum (as short as the order)') + '</option>').join('') + '</select></label><label class="f"><span>Blank paper below, for tearing</span><select data-setting="tearMm" data-num="1">' + [10, 15, 18, 20, 25, 30].map(v => '<option value="' + v + '"' + (Number(S.tearMm == null ? 18 : S.tearMm) === v ? ' selected' : '') + '>' + v + ' mm' + (v === 18 ? ' (recommended)' : '') + '</option>').join('') + '</select></label><p class="muted small" style="margin:-4px 0 8px">Short receipts are spaced out to this length, with no blank paper after the footer. Longer orders print longer. Bluetooth length is an estimate. If it comes out too short or long, pick a different value.</p>' +
       '<div class="btnrow"><button class="btn" data-act="bt-pair">Connect Bluetooth printer</button><button class="btn" data-act="bt-test">Test print</button></div>' +
       '<p class="muted small" style="margin:6px 0 10px">' + (navigator.bluetooth ? (S.btName ? 'Last printer: ' + esc(S.btName) + '. ' : 'No printer connected yet. ') : 'This browser has no Bluetooth printing (use Chrome on Android or a computer). ') + 'For the Officom OC PT210 choose 58 mm thermal paper. It prints 32 characters per line.</p>' +
       '<div class="preview" id="rc-preview"></div>') +
