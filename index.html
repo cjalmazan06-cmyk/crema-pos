@@ -199,6 +199,7 @@ button.tile:active,.sz-btn:active{transform:scale(.97)}
 .rcpt .r-note{padding-left:12px;font-size:11px}
 .rcpt .r-tot{font-weight:700;font-size:14px}
 .rcpt hr{border:0;border-top:1px dashed #000;margin:6px 0}
+.rcpt .slip .shop,.rcpt.slip .shop{font-size:17px;margin:2px 0}.rcpt.slip{padding-bottom:2mm}.w58 .rcpt.slip .shop{font-size:14px}.rcpt.slip .gqr{width:26mm;margin:6px auto 2px}.rcpt.slip .slipcut{margin-top:6px;letter-spacing:1px;font-size:10px}
 .w58{width:48mm}.w58 .rcpt{font-size:10px;padding:1mm 0}.w58 .rcpt .shop{font-size:13px}.w58 .rcpt .r-note,.w58 .rcpt .r-mod{font-size:10px}.w58 .rcpt .rlogo{width:30mm}.w80{width:72mm}.wA4{width:100%;max-width:120mm}
 @media print{
   html,body{background:#fff;height:auto}
@@ -2792,7 +2793,7 @@ let aireports = load(KEY.aireports, []).filter(r => r && typeof r.raw === 'strin
 const saveAIReports = () => save(KEY.aireports, aireports);
 let settings = Object.assign({
   shopName: 'Crema Coffee & Ice Cream', address: '', phone: '', tin: '',
-  footer: 'Thank you! See you again.', paper: '58', minLenCm: 11, printMode: 'browser', btName: '',
+  footer: 'Thank you! See you again.', paper: '58', rcptFormat: 'standard', slipQR: true, slipQRLast: false, igHandle: 'crema.icecreamcafe', minLenCm: 11, printMode: 'browser', btName: '',
   locations: ['Main Café'], location: 'Main Café',
   serviceCharge: 0, requireShift: true,
   splitPay: true, requireName: false, allowDiscounts: true, trackStock: true, rush: false,
@@ -2849,7 +2850,7 @@ if (!loadedSettings.v || loadedSettings.v < 6) {
 }
 
 let me = null;                                       /* the person signed in */
-const APP_VERSION = 'v45 · 10 Dec 2026';
+const APP_VERSION = 'v46 · 11 Dec 2026';
 let installEvt = null, wakeLock = null, wakePending = false;   /* phone install prompt and screen-awake state */
 const isManager = () => !!me && me.role === 'manager';
 /* Roles: what each kind of staff member can do */
@@ -3760,7 +3761,27 @@ function receiptHead() {
     '<div class="c shop">' + esc(settings.shopName) + '</div>' + (settings.tagline ? '<div class="c">' + esc(settings.tagline) + '</div>' : '') +
     (settings.address ? '<div class="c">' + esc(settings.address) + '</div>' : '') + (settings.phone ? '<div class="c">' + esc(settings.phone) + '</div>' : '') + (settings.tin ? '<div class="c">TIN ' + esc(settings.tin) + '</div>' : '');
 }
+/* Cup-slip format: one small ticket per item (Item 1 of N), like a cup sticker, with an Instagram QR */
+const igHandle = () => String(settings.igHandle || '').replace(/^.*instagram\.com\//i, '').replace(/[@\/\s?].*$/, '').replace(/[^A-Za-z0-9._]/g, '');
+function slipsHTML(o) {
+  const units = [];
+  o.lines.forEach(l => { const n = Math.max(1, Math.floor(Number(l.qty) || 1)); for (let i = 0; i < n; i++) units.push(l); });
+  const N = units.length, h = igHandle(), qr = settings.slipQR !== false && h, url = 'https://www.instagram.com/' + h + '/';
+  const t = new Date(o.ts).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  return units.map((l, i) => {
+    const ms = l.mods || [];
+    return '<div class="rcpt slip"><div>Item: ' + (i + 1) + ' of ' + N + '</div><div>Items in order: ' + N + '</div><div>&nbsp;</div>' +
+      '<div class="shop">' + esc(l.name) + (l.label ? ' (' + esc(l.label) + ')' : '') + '</div>' +
+      ms.map(m => '<div>' + esc(modName(m)) + '</div>').join('') +
+      (l.note ? '<div class="r-note">' + esc(l.note) + '</div>' : '') +
+      '<div>&nbsp;</div><div>Time: ' + esc(t) + '</div><div>Order: ' + orderNo(o) + '</div>' + (o.ref ? '<div>For: ' + esc(o.ref) + '</div>' : '') + (o.cashier ? '<div>By: ' + esc(o.cashier) + '</div>' : '') +
+      '<div class="c shop" style="margin-top:4px">&gt;' + esc(String(o.type || '').toUpperCase()) + '&lt;</div>' +
+      (qr && (!settings.slipQRLast || i === N - 1) ? '<div class="gqr" data-qr="' + esc(url) + '">' + makeQR(url) + '</div><div class="c">@' + esc(h) + '</div>' : '') +
+      '<div class="c slipcut">- - - - - - - - - - - -</div></div>';
+  }).join('');
+}
 function receiptHTML(o) {
+  if (settings.rcptFormat === 'slips' && !isVoid(o) && o.lines && o.lines.length) return slipsHTML(o);
   const pays = orderPayments(o);
   const lines = o.lines.map(l => {
     const ms = l.mods || [], addOn = sum(ms, m => m.price * (m.qty || 1)), base = round2(l.price - addOn);
@@ -3855,10 +3876,27 @@ function logoRaster(maxW) {
     im.src = LOGO.mono;
   });
 }
+/* a QR code as a printer picture (GS v 0), as large as fits in maxDots across */
+function qrRaster(text, maxDots) {
+  try {
+    const q = qrcode(0, 'L'); q.addData(text); q.make();
+    const n = q.getModuleCount(), quiet = 2, sc = Math.max(2, Math.floor(maxDots / (n + quiet * 2))), w = (n + quiet * 2) * sc, wb = Math.ceil(w / 8), out = [0x1d, 0x76, 0x30, 0, wb & 255, wb >> 8, w & 255, w >> 8];
+    for (let y = 0; y < w; y++) {
+      const my = Math.floor(y / sc) - quiet;
+      for (let bx = 0; bx < wb; bx++) {
+        let v = 0;
+        for (let k = 0; k < 8; k++) { const x = bx * 8 + k; if (x < w) { const mx = Math.floor(x / sc) - quiet; if (mx >= 0 && my >= 0 && mx < n && my < n && q.isDark(my, mx)) v |= 0x80 >> k; } }
+        out.push(v);
+      }
+    }
+    return out;
+  } catch (e) { return null; }
+}
 /* turns the printable receipt (the same HTML as the print preview) into printer commands */
 async function htmlToEsc(html, cols, withLogo, minCm) {
   const root = document.createElement('div'); root.innerHTML = html;
   const logo = withLogo && /rlogo/.test(html) ? await logoRaster(cols > 32 ? 300 : 200) : null;
+  if (/class="rcpt slip"/.test(html)) minCm = 0;   /* slips are small tickets, so no minimum length */
   const TAIL = 90, want = Math.round((minCm || 0) * 10 / 25.4 * 203);
   /* e = extra dots between lines, pad = extra dots above and below each divider, top = blank at the very top.
      Line spacing is set explicitly (30 dots = 3.75 mm at 203 dpi) so the length of the paper can be worked out. */
@@ -3875,6 +3913,7 @@ async function htmlToEsc(html, cols, withLogo, minCm) {
       const ls = wrapText(l, Math.max(1, w - r.length - 1));
       ls.forEach((x, i) => line(sp + (i === ls.length - 1 ? x + ' '.repeat(Math.max(1, w - x.length - r.length)) + r : x)));
     };
+    const putQR = txt => { const q = qrRaster(txt, cols > 32 ? 260 : 200); if (q) { align(1); put(q); b.push(10); dots += (q[6] | q[7] << 8) + 30 + e; nLines++; align(0); } };
     const putLogo = () => { align(1); put(logo); b.push(10); dots += (logo[6] | logo[7] << 8) + 30 + e; nLines++; align(0); };
     let first = true, logoDone = false;
     if (top > 0) feedDots(top);
@@ -3883,6 +3922,7 @@ async function htmlToEsc(html, cols, withLogo, minCm) {
       if (tag === 'hr') { hrs++; if (pad) feedDots(pad); line('-'.repeat(cols)); if (pad) feedDots(pad); }
       else if (tag === 'img') { if (cl.contains('rlogo') && logo && !logoDone) { logoDone = true; putLogo(); } }
       else if (tag === 'svg' || tag === 'style' || tag === 'script') return;
+      else if (c.getAttribute('data-qr')) putQR(c.getAttribute('data-qr'));
       else if (cl.contains('rlogo') || (!c.querySelector('div') && c.querySelector('img.rlogo'))) { if (logo && !logoDone) { logoDone = true; putLogo(); } }
       else if (cl.contains('rcpt')) { if (!first) feedDots(90); first = false; walk(c); }
       else if (cl.contains('r-row') || cl.contains('r-mod')) {
@@ -3966,7 +4006,7 @@ function browserPrint(html) {
   r.className = 'w' + settings.paper;
   r.innerHTML = html;
   let st = $('#pg-style'); if (!st) { st = document.createElement('style'); st.id = 'pg-style'; document.head.appendChild(st); }
-  st.textContent = '@media print{@page{margin:0;size:' + (settings.paper === 'A4' ? 'A4' : settings.paper + 'mm auto') + '}' + (settings.paper === 'A4' || !minLenCm() ? '' : '#receipt .rcpt{min-height:' + (minLenCm() * 10) + 'mm;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;padding-bottom:3mm}') + '}';
+  st.textContent = '@media print{@page{margin:0;size:' + (settings.paper === 'A4' ? 'A4' : settings.paper + 'mm auto') + '}' + (settings.paper === 'A4' || !minLenCm() ? '' : '#receipt .rcpt:not(.slip){min-height:' + (minLenCm() * 10) + 'mm;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;padding-bottom:3mm}') + '}';
   window.print();
 }
 function printHTML(html) {
@@ -4323,7 +4363,8 @@ function onSettingChange(t, isChange) {
   if (path === 'keepAwake') applyWake();
   if (path === 'trackStock') { buildNav(); updateBadge(); showWarn(); }
   if ($('#co-preview')) $('#co-preview').innerHTML = checkoutPreviewHTML();
-  if (path === 'paper' || path.indexOf('tax') === 0 || path === 'serviceCharge' || ['shopName', 'tagline', 'printLogo', 'address', 'phone', 'tin', 'footer'].indexOf(path) >= 0) renderReceiptPreview();
+  if (path === 'paper' || path.indexOf('tax') === 0 || path === 'serviceCharge' || ['shopName', 'tagline', 'printLogo', 'address', 'phone', 'tin', 'footer', 'rcptFormat', 'igHandle', 'slipQR', 'slipQRLast'].indexOf(path) >= 0) renderReceiptPreview();
+  if (path === 'rcptFormat' && ui.tab === 'settings') renderSettings();
 }
 function fileToDataURL(file, maxPx, cb, mime) {
   const rd = new FileReader();
@@ -5479,7 +5520,7 @@ const GUIDE = [
     '<li><b>Printer not in the list:</b> some PT210 units use older Bluetooth that browsers cannot see. Use option B.</li>' +
     '<li><b>Blank or garbled paper:</b> check the paper roll faces the right way (heat side out) and that Paper is set to 58 mm.</li>' +
     '<li><b>Peso sign:</b> the printer cannot draw ₱, so Bluetooth receipts show P instead (for example P120.00).</li>' +
-    '<li><b>Receipt length:</b> every receipt is at least 11 cm long so they all look the same. Change it in Settings → Receipt → Shortest receipt. Longer orders print longer automatically.</li><li>Logo too dark or slow? Turn off “Print the Crema logo” in Settings → Receipt.</li></ul>' },
+    '<li><b>Cup slips:</b> Settings → Receipt → Receipt format. This prints one small slip per item (Item 1 of 3, name, add-ons, time, order type) with an Instagram QR code, to stick on cups. Tear or cut at the dotted line between slips.</li><li><b>Receipt length:</b> every receipt is at least 11 cm long so they all look the same. Change it in Settings → Receipt → Shortest receipt. Longer orders print longer automatically.</li><li>Logo too dark or slow? Turn off “Print the Crema logo” in Settings → Receipt.</li></ul>' },
   { id: 'day', t: 'A normal day, step by step', h:
     '<ol><li><b>Sign in</b> with your name and 4-digit PIN. Forgot it? Tap Forgot PIN and a manager will set a new one.</li>' +
     '<li><b>Clock in</b> from the menu under your name (top right).</li>' +
@@ -6790,7 +6831,9 @@ function renderSettings() {
       '<label class="f"><span>Address</span><input data-setting="address" value="' + esc(S.address) + '" placeholder="Optional"></label>' +
       '<div class="grid2"><label class="f"><span>Phone</span><input data-setting="phone" value="' + esc(S.phone) + '" placeholder="Optional"></label><label class="f"><span>TIN</span><input data-setting="tin" value="' + esc(S.tin) + '" placeholder="Optional"></label></div>' +
       '<label class="f"><span>Footer message</span><input data-setting="footer" value="' + esc(S.footer) + '"></label>' +
-      ck('printLogo', S.printLogo !== false, 'Print the Crema logo at the top of receipts') +
+      '<label class="f"><span>Receipt format</span><select data-setting="rcptFormat"><option value="standard"' + (S.rcptFormat !== 'slips' ? ' selected' : '') + '>Standard receipt (one ticket with all items)</option><option value="slips"' + (S.rcptFormat === 'slips' ? ' selected' : '') + '>Cup slips (one small ticket per item, with QR)</option></select></label>' +
+      (S.rcptFormat === 'slips' ? '<label class="f"><span>Instagram handle for the QR code</span><input data-setting="igHandle" value="' + esc(S.igHandle || '') + '" placeholder="crema.icecreamcafe"></label>' + ck('slipQR', S.slipQR !== false, 'Print the Instagram QR code') + ck('slipQRLast', !!S.slipQRLast, 'QR on the last slip of each order only') : '') +
+      ck('printLogo', S.printLogo !== false, 'Print the Crema logo at the top of receipts (standard format)') +
       '<label class="f"><span>Paper</span><select data-setting="paper"><option value="58"' + (S.paper === '58' ? ' selected' : '') + '>58 mm thermal</option><option value="80"' + (S.paper === '80' ? ' selected' : '') + '>80 mm thermal</option><option value="A4"' + (S.paper === 'A4' ? ' selected' : '') + '>A4 / inkjet</option></select></label>' +
       '<label class="f"><span>Print using</span><select data-setting="printMode"><option value="browser"' + (S.printMode !== 'bt' ? ' selected' : '') + '>Print window (any printer or print app)</option><option value="bt"' + (S.printMode === 'bt' ? ' selected' : '') + '>Bluetooth printer, straight from the app</option></select></label>' +
       '<label class="f"><span>Shortest receipt</span><select data-setting="minLenCm" data-num="1">' + [0, 8, 9, 10, 11, 12, 13, 15].map(v => '<option value="' + v + '"' + (Number(S.minLenCm == null ? 11 : S.minLenCm) === v ? ' selected' : '') + '>' + (v ? v + ' cm' : 'No minimum (as short as the order)') + '</option>').join('') + '</select></label><p class="muted small" style="margin:-4px 0 8px">Short receipts are spaced out to this length, with no blank paper after the footer. Longer orders print longer. Bluetooth length is an estimate. If it comes out too short or long, pick a different value.</p>' +
