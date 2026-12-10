@@ -199,7 +199,7 @@ button.tile:active,.sz-btn:active{transform:scale(.97)}
 .rcpt .r-note{padding-left:12px;font-size:11px}
 .rcpt .r-tot{font-weight:700;font-size:14px}
 .rcpt hr{border:0;border-top:1px dashed #000;margin:6px 0}
-.rcpt .slip .shop,.rcpt.slip .shop{font-size:17px;margin:2px 0}.rcpt.slip{padding-bottom:2mm}.rcpt .slipname{text-transform:uppercase;background:#000;color:#fff;font-weight:800;font-size:22px;line-height:1.15;text-align:center;padding:3px 4px;margin:0 0 5px;word-break:break-word;-webkit-print-color-adjust:exact;print-color-adjust:exact}.w58 .rcpt .slipname{font-size:19px}.w58 .rcpt.slip .shop{font-size:14px}.rcpt.slip .gqr{width:26mm;margin:6px auto 2px}.rcpt.slip .slipcut{margin-top:6px;letter-spacing:1px;font-size:10px}
+.rcpt .slip .shop,.rcpt.slip .shop{font-size:17px;margin:2px 0}.rcpt.slip{padding-bottom:2mm}.rcpt .slipbox{border:1px solid #000;padding:2px 4px;margin:4px 0}.rcpt .slipname{text-transform:uppercase;background:#000;color:#fff;font-weight:800;font-size:22px;line-height:1.15;text-align:center;padding:3px 4px;margin:0 0 5px;word-break:break-word;-webkit-print-color-adjust:exact;print-color-adjust:exact}.w58 .rcpt .slipname{font-size:19px}.w58 .rcpt.slip .shop{font-size:14px}.rcpt.slip .gqr{width:26mm;margin:6px auto 2px}.rcpt.slip .slipcut{margin-top:6px;letter-spacing:1px;font-size:10px}
 .w58{width:48mm}.w58 .rcpt{font-size:10px;padding:1mm 0}.w58 .rcpt .shop{font-size:13px}.w58 .rcpt .r-note,.w58 .rcpt .r-mod{font-size:10px}.w58 .rcpt .rlogo{width:30mm}.w80{width:72mm}.wA4{width:100%;max-width:120mm}
 @media print{
   html,body{background:#fff;height:auto}
@@ -709,7 +709,7 @@ body.dark .netpill{background:#4A3416;color:#F0C98A}
 .chk .pill{min-width:30px;text-align:center;flex:none}
 
 /* ===== v14: gift card print, import result ===== */
-.rcpt .gqr{width:34mm;max-width:100%;margin:6px auto}
+.rcpt .gqr{width:34mm;max-width:100%;margin:6px auto}.rcpt .gqr[data-qrw]{width:36mm}
 .rcpt .gqr svg{width:100%;height:auto;display:block}
 
 /* ===== v15: menu cards keep their own height (a tall flavors card no longer stretches its neighbours) ===== */
@@ -2850,7 +2850,7 @@ if (!loadedSettings.v || loadedSettings.v < 6) {
 }
 
 let me = null;                                       /* the person signed in */
-const APP_VERSION = 'v50 · 11 Dec 2026';
+const APP_VERSION = 'v52 · 11 Dec 2026';
 let installEvt = null, wakeLock = null, wakePending = false;   /* phone install prompt and screen-awake state */
 const isManager = () => !!me && me.role === 'manager';
 /* Roles: what each kind of staff member can do */
@@ -3237,7 +3237,7 @@ function setTab(t) {
 function renderOrderView() {
   $('#view').innerHTML =
     '<div class="order"><div class="catalog"><div class="catalog-head"><div id="ob"></div>' +
-      '<div class="tools"><input id="search" type="search" placeholder="Search item, or scan a barcode" autocomplete="off" value="' + esc(ui.search) + '"></div>' +
+      '<div class="tools"><input id="search" type="search" placeholder="Search item, or scan a QR code" autocomplete="off" value="' + esc(ui.search) + '"><button class="btn small" data-act="scan-item" aria-label="Scan a QR code with the camera">Scan QR</button></div>' +
       '<div class="chips" id="chips"></div></div><div class="grid" id="grid"></div></div>' +
     '<aside class="cart" id="cart"></aside></div>' +
     '<button class="cartbar" id="cartbar" data-act="toggle-cart"></button>';
@@ -3605,7 +3605,7 @@ function renderPayBlock() {
   let h = '';
   if (m === 'Gift Card') {
     const g = gcCardFor();
-    h += '<label class="f"><span>Gift card code</span><div class="addrow" style="margin:0"><input id="p-gc" data-bind="gcCode" value="' + esc(pay.gcCode) + '" autocomplete="off" placeholder="ABCD-1234"><button class="btn" data-act="gc-check">Check</button></div></label>' +
+    h += '<label class="f"><span>Gift card code</span><div class="addrow" style="margin:0"><input id="p-gc" data-bind="gcCode" value="' + esc(pay.gcCode) + '" autocomplete="off" placeholder="ABCD-1234"><button class="btn" data-act="gc-check">Check</button><button class="btn" data-act="scan-gc">Scan QR</button></div></label>' +
       (g ? '<p class="small" style="margin-bottom:8px">Card ' + esc(g.code) + ' · available ' + peso(gcAvail(g)) + (g.active ? '' : ' · deactivated') + '</p>' : (pay.gcMsg ? '<p class="small" style="color:var(--danger);margin-bottom:8px">' + esc(pay.gcMsg) + '</p>' : '<p class="muted small" style="margin-bottom:8px">Type the code, then tap Check.</p>'));
     if (pay.split) h += '<label class="f"><span>Amount to take from the card (₱)</span><input id="p-amt" data-bind="amt" inputmode="decimal" value="' + esc(pay.amt) + '" placeholder="' + (g ? plain(Math.max(Math.min(gcAvail(g), f.remaining), 0)) : '0') + '"></label>';
     h += '<p class="small" id="p-gcmsg" style="color:var(--danger)"></p>';
@@ -3769,13 +3769,15 @@ function slipsHTML(o) {
   const N = units.length, h = igHandle(), qr = settings.slipQR !== false && h, url = 'https://www.instagram.com/' + h + '/';
   const t = new Date(o.ts).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
   const cu = o.customerId ? customers.find(c => c.id === o.customerId) : null, who = String(o.ref || (cu && cu.name) || '').trim();
+  /* loyalty: only when a customer is attached to the order and the points scheme is on */
+  const loyal = loyaltyOn() && cu ? '<div class="slipbox"><div class="r-row r-tot"><span>Points earned</span><span>+' + (Number(o.pointsEarned) || 0) + '</span></div>' + (o.pointsRedeemed ? '<div class="r-row"><span>Points used</span><span>-' + o.pointsRedeemed + '</span></div>' : '') + '<div class="r-row"><span>Points balance</span><span>' + (Number(cu.points) || 0) + '</span></div></div>' : '';
   return units.map((l, i) => {
     const ms = l.mods || [];
     return '<div class="rcpt slip">' + (who ? '<div class="slipname">' + esc(who) + '</div>' : '') + '<div>Item: ' + (i + 1) + ' of ' + N + '</div><div>Items in order: ' + N + '</div><div>&nbsp;</div>' +
       '<div class="shop">' + esc(l.name) + (l.label ? ' (' + esc(l.label) + ')' : '') + '</div>' +
       ms.map(m => '<div>' + esc(modName(m)) + '</div>').join('') +
       (l.note ? '<div class="r-note">' + esc(l.note) + '</div>' : '') +
-      '<div>&nbsp;</div><div>Time: ' + esc(t) + '</div><div>Order: ' + orderNo(o) + '</div>' + (o.cashier ? '<div>By: ' + esc(o.cashier) + '</div>' : '') +
+      '<div>&nbsp;</div><div>Time: ' + esc(t) + '</div><div>Order: ' + orderNo(o) + '</div>' + (o.cashier ? '<div>By: ' + esc(o.cashier) + '</div>' : '') + loyal +
       '<div class="c shop" style="margin-top:4px">&gt;' + esc(String(o.type || '').toUpperCase()) + '&lt;</div>' +
       (qr && (!settings.slipQRLast || i === N - 1) ? '<div class="gqr" data-qr="' + esc(url) + '">' + makeQR(url) + '</div><div class="c">@' + esc(h) + '</div>' : '') +
       '<div class="c slipcut">- - - - - - - - - - - -</div></div>';
@@ -3922,7 +3924,7 @@ async function htmlToEsc(html, cols, withLogo, minCm, tearMillis) {
       const ls = wrapText(l, Math.max(1, w - r.length - 1));
       ls.forEach((x, i) => line(sp + (i === ls.length - 1 ? x + ' '.repeat(Math.max(1, w - x.length - r.length)) + r : x)));
     };
-    const putQR = txt => { const q = qrRaster(txt, cols > 32 ? 260 : 200); if (q) { align(1); put(q); b.push(10); dots += (q[6] | q[7] << 8) + 30 + e; nLines++; align(0); } };
+    const putQR = (txt, w) => { const q = qrRaster(txt, w || (cols > 32 ? 260 : 200)); if (q) { align(1); put(q); b.push(10); dots += (q[6] | q[7] << 8) + 30 + e; nLines++; align(0); } };
     const putLogo = () => { align(1); put(logo); b.push(10); dots += (logo[6] | logo[7] << 8) + 30 + e; nLines++; align(0); };
     let first = true, logoDone = false;
     if (top > 0) feedDots(top);
@@ -3931,7 +3933,7 @@ async function htmlToEsc(html, cols, withLogo, minCm, tearMillis) {
       if (tag === 'hr') { hrs++; if (pad) feedDots(pad); line('-'.repeat(cols)); if (pad) feedDots(pad); }
       else if (tag === 'img') { if (cl.contains('rlogo') && logo && !logoDone) { logoDone = true; putLogo(); } }
       else if (tag === 'svg' || tag === 'style' || tag === 'script') return;
-      else if (c.getAttribute('data-qr')) putQR(c.getAttribute('data-qr'));
+      else if (c.getAttribute('data-qr')) putQR(c.getAttribute('data-qr'), Math.min(Number(c.getAttribute('data-qrw')) || 0, cols > 32 ? 520 : 340) || 0);
       else if (cl.contains('slipname')) {
         /* customer name: big, bold, white on black so it is easy to spot on the cup */
         const w = Math.max(4, cols >> 1), nm = wrapText(asciiOf(c.textContent).trim().toUpperCase(), w);
@@ -4789,7 +4791,7 @@ function parsePrices(str) {
   return out;
 }
 function exportMenuCSV() {
-  const rows = [['Name', 'Category', 'Prices', 'Barcode', 'Sold out', 'Group', 'Flavor', 'Base item']];
+  const rows = [['Name', 'Category', 'Prices', 'QR code', 'Sold out', 'Group', 'Flavor', 'Base item']];
   menu.forEach(i => rows.push([i.name, i.category, i.prices.length === 1 && !i.prices[0].label ? i.prices[0].price : i.prices.map(p => p.label + '=' + p.price).join('; '), i.barcode || '', i.soldOut ? 'Yes' : 'No', i.family || '', i.flavor || '', i.base ? 'Yes' : 'No']));
   downloadCSV('crema-menu-' + dayKey() + '.csv', rows);
 }
@@ -4808,7 +4810,7 @@ function importMenuCSV(text) {
   renderMenuView(); toast(add + ' added, ' + upd + ' updated' + (skip ? ', ' + skip + ' skipped (check prices like S=65; M=80)' : ''));
 }
 function templateMenuCSV() {
-  downloadCSV('crema-menu-template.csv', [['Name', 'Category', 'Prices', 'Barcode', 'Sold out', 'Group', 'Flavor', 'Base item'], ['Classic Lemonade', 'Lemonade', 'S=40; M=55; L=70', '', 'No', 'Lemonade', 'Classic', 'Yes'], ['Mango Lemonade', 'Lemonade', 'S=50; M=65; L=80', '', 'No', 'Lemonade', 'Mango', 'No'], ['Brownie', 'Pastries', 75, '', 'No', '', '', 'No']]);
+  downloadCSV('crema-menu-template.csv', [['Name', 'Category', 'Prices', 'QR code', 'Sold out', 'Group', 'Flavor', 'Base item'], ['Classic Lemonade', 'Lemonade', 'S=40; M=55; L=70', '', 'No', 'Lemonade', 'Classic', 'Yes'], ['Mango Lemonade', 'Lemonade', 'S=50; M=65; L=80', '', 'No', 'Lemonade', 'Mango', 'No'], ['Brownie', 'Pastries', 75, '', 'No', '', '', 'No']]);
 }
 
 /* =====================================================================
@@ -5286,11 +5288,40 @@ function customerUse() {
   closeModal(); renderCart();
 }
 
+/* ---- QR scanner using the phone camera (Chrome on Android/desktop). Keyboard-style QR scanners also work: they just type into the box. ---- */
+function scanQR(title, cb) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof BarcodeDetector === 'undefined') { toast('This browser cannot scan with the camera. Type the code, or use Chrome on Android.'); return; }
+  openModal('<h2>' + esc(title) + '</h2><video id="qs-video" playsinline muted style="width:100%;border-radius:12px;background:#000;max-height:60vh"></video><p class="muted small" id="qs-msg" style="margin-top:8px">Point the camera at the QR code.</p><div class="actions"><button class="btn" data-act="close">Cancel</button></div>');
+  let stream = null, timer = null, busy = false; const det = new BarcodeDetector({ formats: ['qr_code'] });
+  const stop = function () { clearInterval(timer); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; };
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false }).then(function (st) {
+    stream = st; const v = $('#qs-video'); if (!v) { stop(); return; }
+    v.srcObject = st; v.play().catch(function () {});
+    timer = setInterval(function () {
+      const el = $('#qs-video'); if (!el) { stop(); return; }
+      if (busy || el.readyState < 2) return; busy = true;
+      det.detect(el).then(function (r) { busy = false; if (r && r.length && r[0].rawValue) { const val = r[0].rawValue; stop(); closeModal(); cb(val); } }, function () { busy = false; });
+    }, 250);
+  }).catch(function () { const m = $('#qs-msg'); if (m) m.textContent = 'The camera is blocked. Allow camera access for this site in the browser, then try again.'; });
+}
+function scanGcPay() { scanQR('Scan the gift card QR', function (v) { if (!pay) return; pay.gcCode = gcNorm(String(v).replace(/^\s*CREMAGC:/i, '')).replace(/^(.{4})(.+)$/, '$1-$2'); renderPayBlock(); gcCheck(); }); }
+function scanGcList() { scanQR('Scan the gift card QR', function (v) { ui.gc.q = String(v).replace(/^\s*CREMAGC:/i, ''); renderGiftCards(); }); }
+function scanItem() {
+  scanQR('Scan a QR code', function (v) {
+    const q = String(v).trim();
+    if (/^CREMAGC:/i.test(q)) { toast('That is a gift card. Choose Gift Card when you take payment, then scan it.'); return; }
+    const it = menu.find(i => i.barcode && i.barcode === q);
+    if (it) { pickItem(it); return; }
+    ui.search = q; renderGrid(); toast('No item has that QR code. Showing a search instead.');
+  });
+}
+
 /* =====================================================================
    17. GIFT CARDS
    ===================================================================== */
 const gcNorm = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-const gcFind = code => { const n = gcNorm(code); return n ? giftcards.find(g => gcNorm(g.code) === n) || null : null; };
+const gcPayload = g => 'CREMAGC:' + g.code;   /* what each card's QR holds: unique to the card */
+const gcFind = code => { const n = gcNorm(String(code || '').replace(/^\s*CREMAGC:/i, '')); return n ? giftcards.find(g => gcNorm(g.code) === n) || null : null; };
 function gcNewCode() {
   const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
   for (let t = 0; t < 50; t++) { let s = ''; for (let i = 0; i < 8; i++) s += A[Math.floor(Math.random() * A.length)]; const c = s.slice(0, 4) + '-' + s.slice(4); if (!gcFind(c)) return c; }
@@ -5304,7 +5335,7 @@ function renderGiftCards() {
   $('#view').innerHTML = '<div class="page"><div class="page-head"><h2>Gift cards</h2><button class="btn primary" data-act="gc-new">Issue card</button></div>' +
     '<p class="muted small">Prepaid cards the customer spends at checkout (turn on “Gift Card” under Settings → Checkout options). Cards are never deleted, so the history stays on record. Sales are counted when the card is spent, not when it is sold.</p>' +
     '<div class="stats"><div class="stat"><span>Active cards</span><b>' + active.length + '</b></div><div class="stat main"><span>Unspent balance</span><b>' + peso(round2(sum(active, g => g.balance))) + '</b></div><div class="stat"><span>Sold in total</span><b>' + peso(round2(sum(giftcards, g => g.initial || 0))) + '</b></div></div>' +
-    '<div class="bar"><input data-gc="q" placeholder="Search code or name" value="' + esc(ui.gc.q) + '" autocomplete="off"></div>' +
+    '<div class="bar"><input data-gc="q" placeholder="Search code or name" value="' + esc(ui.gc.q) + '" autocomplete="off"><button class="btn" data-act="scan-gcs">Scan QR</button></div>' +
     (list.length ? '<div class="mlist">' + list.map(g =>
       '<div class="orow' + (g.active ? '' : ' void') + '"><div class="o-main"><b>' + esc(g.code) + '</b> <span class="pill ' + (g.active ? (g.balance > 0 ? 'ok' : '') : 'bad') + '">' + (g.active ? (g.balance > 0 ? 'Active' : 'Used up') : 'Deactivated') + '</span><div class="muted small">' + (g.holder ? esc(g.holder) + ' · ' : '') + 'issued ' + esc(fmtDate(g.ts)) + (g.by ? ' by ' + esc(g.by) : '') + '</div></div>' +
       '<div class="o-right"><b>' + peso(g.balance) + '</b><span class="muted small">of ' + peso(g.initial) + '</span><span class="btnrow"><button class="btn small" data-act="gc-hist" data-id="' + g.id + '">History</button><button class="btn small" data-act="gc-card" data-id="' + g.id + '">Print card</button><button class="btn small ' + (g.active ? 'danger-o' : '') + '" data-act="gc-toggle" data-id="' + g.id + '">' + (g.active ? 'Deactivate' : 'Reactivate') + '</button></span></div></div>').join('') + '</div>'
@@ -5336,11 +5367,12 @@ function saveGcIssue() {
 function gcCardHTML(g) {
   const row = (a, b) => '<div class="r-row"><span>' + a + '</span><span>' + b + '</span></div>';
   return '<div class="rcpt">' + receiptHead() + '<hr><div class="c shop">GIFT CARD</div>' +
-    '<div class="gqr">' + makeQR(g.code) + '</div><div class="c" style="font-size:18px;font-weight:700;letter-spacing:2px">' + esc(g.code) + '</div>' +
-    '<div class="c">Value ' + peso(g.initial) + '</div>' + (g.holder ? '<div class="c">For ' + esc(g.holder) + '</div>' : '') + '<hr>' +
-    row('Issued', esc(fmtDT(g.ts))) + (g.by ? row('Served by', esc(g.by)) : '') + row('Paid by', esc(g.paidBy || '')) +
+    '<div class="gqr" data-qr="' + esc(gcPayload(g)) + '" data-qrw="300">' + makeQR(gcPayload(g)) + '</div>' +
+    '<div class="c" style="font-size:18px;font-weight:700;letter-spacing:2px">' + esc(g.code) + '</div>' +
+    '<div class="c r-tot" style="margin-top:4px">VALUE ' + peso(g.initial) + '</div>' + (g.holder ? '<div class="c">For: ' + esc(g.holder) + '</div>' : '') + '<hr>' +
+    row('Card no.', esc(g.code)) + (g.balance !== g.initial ? row('Balance now', peso(g.balance)) : '') + (g.active === false ? '<div class="c shop">DEACTIVATED</div>' : '') + row('Issued', esc(fmtDT(g.ts))) + (g.by ? row('Issued by', esc(g.by)) : '') + row('Paid by', esc(g.paidBy || '')) +
     '<div class="r-row r-tot"><span>AMOUNT PAID</span><span>' + peso(g.initial) + '</span></div><hr>' +
-    '<div class="c">Show this code or QR at the counter.</div><div class="c">Not redeemable for cash.</div></div>';
+    '<div class="c">Show this QR code at the counter to spend it. Your balance is checked when you pay.</div><div class="c">Not redeemable for cash. Keep it safe: anyone with this QR can spend it.</div></div>';
 }
 function showGcHistory(id) {
   const g = giftcards.find(x => x.id === id); if (!g) return;
@@ -5904,7 +5936,7 @@ function openItemEditor(id) {
     '<label class="check"><input type="checkbox" id="e-base"' + (it && it.base ? ' checked' : '') + '> This is the base item of its group (shown first, flavors list under it)</label>' +
     '<div class="grid2"><label class="f"><span>Product type</span><select id="e-type"><option value="recipe"' + (it && it.simple ? '' : ' selected') + '>Recipe (tracks cost and stock)</option><option value="simple"' + (it && it.simple ? ' selected' : '') + '>Simple (no cost tracking)</option></select></label>' +
     '<label class="f"><span>Tax rate</span><select id="e-tax"><option value="">Default rate</option>' + settings.taxRates.map(t => '<option value="' + t.id + '"' + (it && it.taxId === t.id ? ' selected' : '') + '>' + esc(t.name) + ' (' + t.rate + '%)</option>').join('') + '</select></label></div>' +
-    '<label class="f"><span>Barcode (optional)</span><input id="e-code" value="' + esc(it ? it.barcode : '') + '" autocomplete="off"></label>' +
+    '<label class="f"><span>QR code / item code (optional)</span><input id="e-code" value="' + esc(it ? it.barcode : '') + '" autocomplete="off"></label>' +
     '<p id="e-err" class="err"></p>' +
     '<div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="item-save" data-id="' + (it ? it.id : '') + '">Save item</button></div>', { wide: true });
 }
@@ -5923,7 +5955,7 @@ function saveItem(id) {
   const labels = prices.map(p => p.label.toLowerCase());
   if (labels.some((l, i) => labels.indexOf(l) !== i)) return err('Each size label must be different.');
   const barcode = $('#e-code').value.trim();
-  if (barcode && menu.some(i => i.barcode === barcode && i.id !== id)) return err('Another item already uses that barcode.');
+  if (barcode && menu.some(i => i.barcode === barcode && i.id !== id)) return err('Another item already uses that code.');
   const simple = $('#e-type').value === 'simple', taxId = $('#e-tax').value;
   let it;
   if (id) { it = menu.find(x => x.id === id); it.name = name; it.category = category; it.prices = prices; it.barcode = barcode; logAct('Menu item edited', name); }
@@ -6071,7 +6103,7 @@ function exportTx() {
    ===================================================================== */
 const DX = {
   ingredients: { label: 'Ingredients', rows: () => ingredients, save: () => saveIngredients(), cols: [['name', 'Name', 'text'], ['category', 'Category', 'text'], ['unit', 'Unit', 'unit'], ['stock', 'In stock', 'num'], ['par', 'Par level', 'num'], ['cost', 'Unit cost', 'num']], csv: () => exportIngredientsCSV(), imp: t => importIngredientsCSV(t), tpl: () => templateIngredientsCSV() },
-  menu: { label: 'Menu items', rows: () => menu, save: () => saveMenu(), cols: [['name', 'Name', 'text'], ['category', 'Category', 'text'], ['_prices', 'Prices', 'ro'], ['family', 'Group (the card)', 'text'], ['flavor', 'Flavor (name in the card)', 'text'], ['barcode', 'Barcode', 'text']], csv: () => exportMenuCSV(), imp: t => importMenuCSV(t), tpl: () => templateMenuCSV() },
+  menu: { label: 'Menu items', rows: () => menu, save: () => saveMenu(), cols: [['name', 'Name', 'text'], ['category', 'Category', 'text'], ['_prices', 'Prices', 'ro'], ['family', 'Group (the card)', 'text'], ['flavor', 'Flavor (name in the card)', 'text'], ['barcode', 'QR code', 'text']], csv: () => exportMenuCSV(), imp: t => importMenuCSV(t), tpl: () => templateMenuCSV() },
   customers: { label: 'Customers', rows: () => customers, save: () => saveCustomers(), cols: [['code', 'ID', 'ro'], ['name', 'Name', 'text'], ['phone', 'Phone', 'text'], ['email', 'Email', 'text'], ['points', 'Points', 'num'], ['visits', 'Visits', 'ro'], ['spent', 'Spent', 'ro']], csv: () => exportCustomersCSV(), imp: t => importCustomersCSV(t), tpl: () => templateCustomersCSV() },
   expenses: { label: 'Expenses', rows: () => expenses, save: () => saveExpenses(), cols: [['date', 'Date', 'ro'], ['category', 'Category', 'text'], ['desc', 'Description', 'text'], ['amount', 'Amount', 'num'], ['location', 'Location', 'ro']], imp: t => importExpensesCSV(t), tpl: () => templateExpensesCSV() },
   orders: { label: 'Transactions', rows: () => orders.map(o => ({ id: o.id, _no: orderNo(o), date: o.date, _time: fmtTime(o.ts), location: o.location, type: o.type, ref: o.ref, _items: o.lines.map(l => l.qty + 'x ' + l.name).join(', '), total: o.total, method: o.method, status: isVoid(o) ? 'Voided' : 'Completed', cashier: o.cashier })), cols: [['_no', 'Order', 'ro'], ['date', 'Date', 'ro'], ['_time', 'Time', 'ro'], ['location', 'Location', 'ro'], ['type', 'Type', 'ro'], ['ref', 'Customer', 'ro'], ['_items', 'Items', 'ro'], ['total', 'Total', 'ro'], ['method', 'Payment', 'ro'], ['status', 'Status', 'ro'], ['cashier', 'Served by', 'ro']] },
@@ -6499,7 +6531,7 @@ function buildAIExport(period, personal, req) {
     (i.prices || []).forEach(p => pRows.push([l, i.id, p.label || '', p.price]));
     (i.recipe || []).forEach(r => Object.keys(r.q || {}).forEach(sz => { const q = Number(r.q[sz]) || 0; if (q > 0) { const g = ingById(r.ing); rRows.push([l, i.id, sz, r.ing, ingName(r.ing), q, ingUnit(r.ing), g ? g.cost : '', g ? round4(g.cost * q) : '']); } }));
   }));
-  add('menu_items', 'The menu at each place. A place either has its own menu or shares the main one, so item_id can repeat across places: join on location + item_id (orders.location + order_lines.item_id).', [['location', 'Place this menu is for (matches orders.location).'], ['item_id', 'Id of the item within that place’s menu.'], ['name', 'Item name.'], ['category', 'Category.'], ['group', 'Family/group the item belongs to (e.g. Lemonade), if any.'], ['flavor', 'Short flavor name inside a group.'], ['sold_out', 'true if marked sold out.'], ['tax_rate', 'Item-specific VAT rate, blank = default.'], ['barcode', 'Barcode.']], mRows);
+  add('menu_items', 'The menu at each place. A place either has its own menu or shares the main one, so item_id can repeat across places: join on location + item_id (orders.location + order_lines.item_id).', [['location', 'Place this menu is for (matches orders.location).'], ['item_id', 'Id of the item within that place’s menu.'], ['name', 'Item name.'], ['category', 'Category.'], ['group', 'Family/group the item belongs to (e.g. Lemonade), if any.'], ['flavor', 'Short flavor name inside a group.'], ['sold_out', 'true if marked sold out.'], ['tax_rate', 'Item-specific VAT rate, blank = default.'], ['qr_code', 'QR code or item code, if the item has one.']], mRows);
   add('menu_prices', 'Current selling price for each size of each item, at each place (special event prices already applied).', [['location', 'Place.'], ['item_id', 'Join to menu_items on location + item_id.'], ['size', 'S, M, L or blank for single-price items.'], ['price', 'PHP.']], pRows);
   add('recipes', 'Ingredients used per item and size, at each place. cost = qty x unit_cost.', [['location', 'Place.'], ['item_id', 'Join to menu_items on location + item_id.'], ['size', 'Size label.'], ['ingredient_id', 'Join to ingredients.'], ['ingredient_name', 'Name.'], ['qty', 'Quantity used per item.'], ['unit', 'g, ml, pc...'], ['unit_cost', 'Cost per unit.'], ['cost', 'Cost of this ingredient per item.']], rRows);
   add('locations', 'Every place you sell from.', [['location', 'Name (matches orders.location).'], ['type', 'main branch or pop-up.'], ['menu', 'own = has its own menu, shared = uses the main shared menu.'], ['items', 'Number of items on its menu.']], settings.locations.map(l => [l, locCfg(l).popup ? 'pop-up' : 'main branch', locMenus[l] ? 'own' : 'shared', effMenu(l).length]));
@@ -7347,6 +7379,9 @@ const handlers = {
   'gc-card': el => { const g = giftcards.find(x => x.id === el.dataset.id); if (g) printHTML(gcCardHTML(g)); },
   'gc-toggle': el => { const g = giftcards.find(x => x.id === el.dataset.id); if (g) { g.active = !g.active; g.history.push({ ts: Date.now(), type: 'adjust', amount: 0, by: me ? me.name : '', note: g.active ? 'Reactivated' : 'Deactivated' }); saveGiftcards(); logAct(g.active ? 'Gift card reactivated' : 'Gift card deactivated', g.code); renderGiftCards(); } },
   'gc-check': () => gcCheck(),
+  'scan-gc': () => scanGcPay(),
+  'scan-gcs': () => scanGcList(),
+  'scan-item': () => scanItem(),
 
   /* team, time clock, requests */
   clock: el => clockToggle(el.dataset.id),
@@ -7588,7 +7623,7 @@ document.addEventListener('keydown', function (e) {
   }
   if (e.key !== 'Enter') return;
   const id = e.target.id;
-  if (id === 'search') {                            /* barcode scanners "type" the code then press Enter */
+  if (id === 'search') {                            /* keyboard-style QR scanners "type" the code then press Enter */
     const q = e.target.value.trim(); if (!q) return;
     const byCode = menu.find(i => i.barcode && i.barcode === q);
     const matches = visibleItems();
