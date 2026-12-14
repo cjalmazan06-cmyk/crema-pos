@@ -161,7 +161,7 @@ button.tile:active,.sz-btn:active{transform:scale(.97)}
 .methods button.on{background:var(--brand);border-color:var(--brand-ink);color:#fff}
 .sumrow{display:flex;justify-content:space-between;align-items:center;margin:8px 0}
 .sumrow.total{font-size:28px;font-weight:700;border-top:1.5px dashed var(--line);padding-top:12px;margin-top:12px}
-.quick{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.quick{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.tchip{display:flex;flex-direction:column;align-items:center;line-height:1.15;padding:6px 10px}.tchip small{font-size:11px;opacity:.75}.tchip.sel{outline:2px solid currentColor;outline-offset:-2px;font-weight:700}
 .change{display:flex;justify-content:space-between;font-size:22px;margin-top:8px}
 .change.short b{color:var(--danger)}
 .prow{display:grid;grid-template-columns:1fr 110px 40px;gap:6px;margin-bottom:6px}
@@ -199,7 +199,7 @@ button.tile:active,.sz-btn:active{transform:scale(.97)}
 .rcpt .r-note{padding-left:12px;font-size:11px}
 .rcpt .r-tot{font-weight:700;font-size:14px}
 .rcpt hr{border:0;border-top:1px dashed #000;margin:6px 0}
-.rcpt .slip .shop,.rcpt.slip .shop{font-size:17px;margin:2px 0}.rcpt.slip{padding-bottom:2mm}.rcpt .slipbox{border:1px solid #000;padding:2px 4px;margin:4px 0}.rcpt .slipname{text-transform:uppercase;background:#000;color:#fff;font-weight:800;font-size:22px;line-height:1.15;text-align:center;padding:3px 4px;margin:0 0 5px;word-break:break-word;-webkit-print-color-adjust:exact;print-color-adjust:exact}.w58 .rcpt .slipname{font-size:19px}.w58 .rcpt.slip .shop{font-size:14px}.rcpt.slip .gqr{width:26mm;margin:6px auto 2px}.rcpt.slip .slipcut{margin-top:6px;letter-spacing:1px;font-size:10px}
+.rcpt .slip .shop,.rcpt.slip .shop{font-size:17px;margin:2px 0}.rcpt.slip{padding-bottom:2mm}.rcpt .slipmsg{font-weight:700;font-style:italic;border-top:1px dashed #000;border-bottom:1px dashed #000;padding:3px 2px;margin:5px 0;font-size:13px}.cupmsg{display:flex;gap:6px;margin-top:6px}.cupmsg input{flex:1;min-width:0}.cupmsg select{max-width:42%}.rcpt .slipbox{border:1px solid #000;padding:2px 4px;margin:4px 0}.rcpt .slipname{text-transform:uppercase;background:#000;color:#fff;font-weight:800;font-size:22px;line-height:1.15;text-align:center;padding:3px 4px;margin:0 0 5px;word-break:break-word;-webkit-print-color-adjust:exact;print-color-adjust:exact}.w58 .rcpt .slipname{font-size:19px}.w58 .rcpt.slip .shop{font-size:14px}.rcpt.slip .gqr{width:26mm;margin:6px auto 2px}.rcpt.slip .slipcut{margin-top:6px;letter-spacing:1px;font-size:10px}
 .w58{width:48mm}.w58 .rcpt{font-size:10px;padding:1mm 0}.w58 .rcpt .shop{font-size:13px}.w58 .rcpt .r-note,.w58 .rcpt .r-mod{font-size:10px}.w58 .rcpt .rlogo{width:30mm}.w80{width:72mm}.wA4{width:100%;max-width:120mm}
 @media print{
   html,body{background:#fff;height:auto}
@@ -2612,16 +2612,30 @@ function storageUsage() {
   const cap = 5 * 1024 * 1024;
   return { chars: chars, pct: chars / cap * 100, mb: chars / 1048576 };
 }
+let clockMsg = '';
+function checkClock(serverDate) {
+  const now = Date.now(); let m = '';
+  const last = orders.reduce((a, o) => Math.max(a, o.ts || 0), 0);
+  if (new Date(now).getFullYear() < 2025) m = 'This device’s date looks wrong (' + new Date(now).toLocaleDateString() + '). Fix the date and time in the phone settings, or order numbers and reports will be wrong.';
+  else if (last > now + 5 * 60000) m = 'This device’s clock is behind your latest order (' + fmtDT(last) + '). Check the date and time in the phone settings, otherwise new orders will be filed on the wrong day.';
+  else if (serverDate && Math.abs(serverDate - now) > 5 * 60000) m = 'This device’s clock is off by about ' + Math.round(Math.abs(serverDate - now) / 60000) + ' minutes. Set date and time to automatic in the phone settings.';
+  if (m !== clockMsg) { clockMsg = m; try { showWarn(); } catch (e) { /* warn bar is not ready yet */ } }
+}
+function checkClockOnline() {
+  try { fetch(location.href.split('#')[0].split('?')[0], { method: 'HEAD', cache: 'no-store' }).then(r => { const d = r.headers.get('date'); checkClock(d ? new Date(d).getTime() : 0); }, () => checkClock(0)); } catch (e) { checkClock(0); }
+}
+setTimeout(checkClockOnline, 4000); setInterval(checkClockOnline, 30 * 60000);
 function showWarn() {
   const w = $('#warn'); if (!w) return;
   let msg = '';
   if (storageFull) msg = 'Storage on this device is FULL. Recent changes may not have been saved. Ask a manager to download a backup and archive old records now (Settings → Backup).';
+  else if (clockMsg) msg = clockMsg;
   else if (!storageOK) msg = 'This browser is blocking saving. Orders will be lost when you close the page. Open the app in a normal (not private) browser window.';
   else if (!can('settings') && unsentOrders().length && (unsentOrders().some(o => o.ts < new Date().setHours(0, 0, 0, 0)) || !currentShift())) msg = unsentOrders().length + ' order(s) not sent to the owner yet. Tap your name → Send data to owner, or send at shift close.';
   else if (can('settings')) {
     const u = storageUsage();
     if (u.pct >= 70) msg = 'Storage on this device is ' + Math.round(u.pct) + '% full. Download a backup, then archive old records in Settings → Backup.';
-    else if (orders.length > 20 && (!settings.lastBackup || Date.now() - settings.lastBackup > 7 * 86400000)) msg = settings.lastBackup ? 'It has been over a week since your last backup. Download one in Settings → Backup.' : 'You have not downloaded a backup yet. Download one in Settings → Backup.';
+    else if (orders.length > 20 && (!settings.lastBackup || Date.now() - settings.lastBackup > 3 * 86400000)) msg = settings.lastBackup ? 'It has been over 3 days since your last backup. Download one in Settings → Backup.' : 'You have not downloaded a backup yet. Download one in Settings → Backup.';
   }
   w.hidden = !msg; w.textContent = msg;
 }
@@ -2793,7 +2807,7 @@ let aireports = load(KEY.aireports, []).filter(r => r && typeof r.raw === 'strin
 const saveAIReports = () => save(KEY.aireports, aireports);
 let settings = Object.assign({
   shopName: 'Crema Coffee & Ice Cream', address: '', phone: '', tin: '',
-  footer: 'Thank you! See you again.', paper: '58', rcptFormat: 'standard', rcptQR: false, qrText: '', qrCaption: 'Follow us on Instagram', slipQR: true, slipQRLast: false, igHandle: 'crema.icecreamcafe', minLenCm: 11, tearMm: 18, printMode: 'browser', btName: '',
+  footer: 'Thank you! See you again.', paper: '58', rcptFormat: 'standard', autoPrint: false, autoQueue: false, autoBackup: true, cupTemplates: 'Have a great day!\nHappy birthday!\nCongratulations!\nThank you for your support!\nEnjoy your drink!\nSending you a smile!', cupMsgDefault: '', rcptQR: false, qrText: '', qrCaption: 'Follow us on Instagram', slipQR: true, slipQRLast: false, igHandle: 'crema.icecreamcafe', minLenCm: 11, tearMm: 18, printMode: 'browser', btName: '',
   locations: ['Main Café'], location: 'Main Café',
   serviceCharge: 0, requireShift: true,
   splitPay: true, requireName: false, allowDiscounts: true, trackStock: true, rush: false,
@@ -2850,7 +2864,7 @@ if (!loadedSettings.v || loadedSettings.v < 6) {
 }
 
 let me = null;                                       /* the person signed in */
-const APP_VERSION = 'v52 · 11 Dec 2026';
+const APP_VERSION = 'v55 · 14 Dec 2026';
 let installEvt = null, wakeLock = null, wakePending = false;   /* phone install prompt and screen-awake state */
 const isManager = () => !!me && me.role === 'manager';
 /* Roles: what each kind of staff member can do */
@@ -2893,7 +2907,7 @@ const ui = {
   inv: { tab: 'stock', q: '', cat: 'All', low: false, hType: 'All' },
   an: { period: '30d', from: dayKey(), to: dayKey(), loc: '__all', sort: 'rev', hm: 'sales' }
 };
-function newCart() { return { lines: [], type: enabledTypes()[0], ref: '', custId: null, email: '' }; }
+function newCart() { return { lines: [], type: enabledTypes()[0], ref: '', custId: null, email: '', msg: settings.cupMsgDefault || '' }; }
 let cart = newCart();
 let pay = null;
 
@@ -3206,7 +3220,7 @@ function addLocation(name, makeCurrent) {
 function setTab(t) {
   if (!canSee(t)) t = firstTab();
   closePad();
-  ui.tab = t; ui.fresh = true;
+  ui.tab = t; ui.fresh = true; track('screen:' + t);
   { const hh = $('#page-h1'), tt = TABS.find(x => x[0] === t); if (hh) hh.textContent = 'Crema POS' + (tt ? ': ' + tt[1] : ''); }
   const vw = $('#view'); vw.classList.remove('enter'); void vw.offsetWidth; vw.classList.add('enter'); setTimeout(function () { vw.classList.remove('enter'); }, 320);
   $$('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === t));
@@ -3303,6 +3317,14 @@ function renderGrid() {
 }
 function flash(el) { if (!el) return; el.classList.add('hit'); setTimeout(function () { el.classList.remove('hit'); }, 220); }
 
+/* cup message: pick a ready-made one or type your own; it prints on the cup slips */
+const cupTemplates = () => String(settings.cupTemplates || '').split('\n').map(x => x.trim()).filter(Boolean).slice(0, 30);
+function cupMsgHTML() {
+  if (settings.rcptFormat !== 'slips') return '';
+  const tp = cupTemplates();
+  return '<div class="cupmsg"><input id="cupmsg" maxlength="80" autocomplete="off" placeholder="Message for the cup (optional)" value="' + esc(cart.msg || '') + '" aria-label="Message for the cup">' +
+    (tp.length ? '<select id="cupmsg-tpl" aria-label="Ready-made cup messages"><option value="">Ready-made</option>' + tp.map((x, i) => '<option value="' + i + '">' + esc(x) + '</option>').join('') + '</select>' : '') + '</div>';
+}
 let cartFx = null;
 const isQuickMod = id => { const m = mods.find(x => x.id === id), g = m && modGroups.find(x => x.id === m.group); return !!(g && g.quick && g.type !== 'count'); };
 function quickOptsHTML(l) {
@@ -3339,6 +3361,7 @@ function custRowHTML() {
 }
 function renderCart() {
   const el = $('#cart'); if (!el) return;
+  if (cart.lines.length && !cart.t0) cart.t0 = Date.now(); if (!cart.lines.length) cart.t0 = 0;
   if (enabledTypes().indexOf(cart.type) < 0) cart.type = enabledTypes()[0];
   const t = calcTotals(cart.lines, cart.type, 0), count = sum(cart.lines, l => l.qty), has = cart.lines.length > 0;
   const extra = (t.service ? '<div class="trow"><span>Subtotal</span><span>' + pz(t.sub) + '</span></div><div class="trow"><span>Service charge</span><span>' + pz(t.service) + '</span></div>' : '') +
@@ -3346,7 +3369,7 @@ function renderCart() {
   el.innerHTML =
     '<div class="cart-head"><div class="cart-title"><h2>Current order</h2><button class="btn small close-cart" data-act="toggle-cart">Close</button></div>' +
       '<div class="seg" style="grid-template-columns:repeat(' + enabledTypes().length + ',1fr)">' + enabledTypes().map(x => '<button data-act="type" data-v="' + x + '" class="' + (cart.type === x ? 'on' : '') + '">' + x + '</button>').join('') + '</div>' +
-      '<input id="ref" autocomplete="off" placeholder="' + (settings.requireName ? 'Customer name or table (required)' : (cart.type === 'Dine-in' ? 'Table number or name' : 'Customer name (optional)')) + '" value="' + esc(cart.ref) + '">' + custRowHTML() + parkedBtnHTML() + '</div>' +
+      '<input id="ref" autocomplete="off" placeholder="' + (settings.requireName ? 'Customer name or table (required)' : (cart.type === 'Dine-in' ? 'Table number or name' : 'Customer name (optional)')) + '" value="' + esc(cart.ref) + '">' + cupMsgHTML() + custRowHTML() + parkedBtnHTML() + '</div>' +
     '<div class="lines">' + (has ? cart.lines.map(lineHTML).join('') : '<p class="empty">Tap an item to start an order.</p>') + '</div>' +
     '<div class="cart-foot">' + extra +
       '<div class="subtotal"><span>' + count + ' item' + (count === 1 ? '' : 's') + '</span><b>' + pz(t.total) + '</b></div>' +
@@ -3521,9 +3544,58 @@ function payForm(t) {
   }
   return { paid: paid, remaining: remaining, applied: applied, tendered: tendered, change: change, ok: ok, gcMsg: gcMsg };
 }
+/* ---------- App usage (what gets used, how fast) : kept on this device, shown in the AI report ---------- */
+let usage = load('crema.usage.v1', { days: {} }); if (!usage || !usage.days) usage = { days: {} };
+let usageTimer = null;
+function track(metric, n, who) {
+  try {
+    const d = dayKey(), u = who || (me ? me.name : '-');
+    const day = usage.days[d] || (usage.days[d] = {}), row = day[u] || (day[u] = {});
+    row[metric] = Math.round(((row[metric] || 0) + (n == null ? 1 : n)) * 100) / 100;
+    if (!usageTimer) usageTimer = setTimeout(function () {
+      usageTimer = null;
+      const keep = dayKey(new Date(Date.now() - 120 * 86400000)); Object.keys(usage.days).forEach(k => { if (k < keep) delete usage.days[k]; });
+      try { localStorage.setItem('crema.usage.v1', JSON.stringify(usage)); } catch (e) { /* usage data is optional, never block a sale */ }
+    }, 4000);
+  } catch (e) { /* never block the app */ }
+}
+const NO_TRACK = { 'np-key': 1, 'pin-key': 1, overlay: 1, 'overlay-top': 1 };
+/* Cash suggestions: the amounts a customer will most likely hand over for this total */
+const BILLS = [1000, 500, 200, 100, 50, 20];
+function billsFor(v) {
+  const out = []; let r = Math.round(v);
+  BILLS.concat([10, 5, 1]).forEach(b => { const n = Math.floor(r / b); if (n > 0) { out.push((n > 1 ? n + '×' : '') + b); r -= n * b; } });
+  return out.join(' + ');
+}
+function tenderSuggest(total) {
+  total = round2(total); if (!(total > 0)) return [];
+  const set = {};
+  [5, 10, 20, 50, 100, 500, 1000].forEach(st => { const v = Math.ceil(total / st - 1e-9) * st; if (v > total + 0.004) set[v] = 1; });
+  BILLS.slice().reverse().forEach(b => { if (b > total + 0.004 && !set[b]) { set[b] = 1; } });
+  /* learn from this shop's own history: the note most often handed over for similar totals */
+  const freq = {};
+  orders.slice(-400).forEach(o => orderPayments(o).forEach(p => { if (p.method === 'Cash' && p.tendered != null && p.tendered > total && p.tendered - total <= 1000 && Math.abs(p.amount - total) <= Math.max(30, total * 0.4)) freq[p.tendered] = (freq[p.tendered] || 0) + 1; }));
+  const top = Object.keys(freq).sort((a, b) => freq[b] - freq[a])[0]; if (top && freq[top] >= 3) set[top] = 1;
+  let list = Object.keys(set).map(Number).sort((a, b) => a - b);
+  const learned = top && freq[top] >= 3 ? Number(top) : null;
+  if (list.length > 6) { const keep = list.slice(0, 5); if (learned && keep.indexOf(learned) < 0) keep[keep.length - 1] = learned; list = keep.sort((a, b) => a - b); }
+  return list.map(v => ({ v: v, chg: round2(v - total), mix: billsFor(v) }));
+}
+function tenderChipsHTML() {
+  if (!pay || pay.method !== 'Cash') return '';
+  const t = payTotals(), f = payForm(t), base = pay.split ? f.remaining : t.total;
+  if (!(base > 0)) return '';
+  const cur = pay.amt === '' ? null : round2(Number(pay.amt));
+  return '<button class="btn small tchip' + (cur === null ? ' sel' : '') + '" data-act="tender" data-v="exact"><b>' + (pay.split ? 'Rest' : 'Exact') + '</b><small>' + peso(base) + '</small></button>' +
+    tenderSuggest(base).map(x => '<button class="btn small tchip' + (cur === x.v ? ' sel' : '') + '" data-act="tender" data-v="' + x.v + '" title="' + esc(x.mix) + '"><b>' + peso(x.v) + '</b><small>change ' + peso(x.chg) + '</small></button>').join('');
+}
+const mostUsedMethod = () => {
+  const c = {}, em = enabledMethods(); orders.slice(-150).forEach(o => orderPayments(o).forEach(p => { if (em.indexOf(p.method) >= 0) c[p.method] = (c[p.method] || 0) + 1; }));
+  const k = Object.keys(c).sort((a, b) => c[b] - c[a]); return Object.keys(c).reduce((a, b) => a + c[b], 0) >= 10 && k[0] ? k[0] : em[0];
+};
 function openPayment() {
   if (!cart.lines.length) return;
-  pay = { discId: '', custom: '', customOk: false, cdKind: 'peso', cdAmt: '', cdReason: '', authFor: null, discNote: '', authBy: null, points: '', gc: null, gcCode: '', gcMsg: '', split: false, parts: [], method: enabledMethods()[0], amt: '', ref: '', recv: false };
+  pay = { discId: '', custom: '', customOk: false, cdKind: 'peso', cdAmt: '', cdReason: '', authFor: null, discNote: '', authBy: null, points: '', gc: null, gcCode: '', gcMsg: '', split: false, parts: [], method: mostUsedMethod(), amt: '', ref: '', t0: Date.now(), how: '', recv: false };
   openModal('<h2>Payment</h2><div id="p-disc"></div><div id="p-loy"></div><div id="p-sums"></div><div id="p-parts"></div>' +
     (settings.splitPay ? '<label class="check" style="margin-top:12px"><input type="checkbox" id="p-split" data-bind="split"> Split between payment methods</label>' : '') +
     '<div class="methods" id="p-methods" style="grid-template-columns:repeat(' + enabledMethods().length + ',1fr)">' + enabledMethods().map(m => '<button data-act="method" data-v="' + m + '">' + m + '</button>').join('') + '</div>' +
@@ -3611,8 +3683,7 @@ function renderPayBlock() {
     h += '<p class="small" id="p-gcmsg" style="color:var(--danger)"></p>';
   } else if (m === 'Cash') {
     h += '<label class="f"><span>' + (pay.split ? 'Cash received (₱)' : 'Cash received (leave blank if exact)') + '</span><input id="p-amt" data-bind="amt" inputmode="decimal" value="' + esc(pay.amt) + '" placeholder="0"></label>' +
-      '<div class="quick"><button class="btn small" data-act="tender" data-v="exact">' + (pay.split ? 'Rest' : 'Exact') + '</button>' +
-      [50, 100, 200, 500, 1000].map(v => '<button class="btn small" data-act="tender" data-v="' + v + '">' + peso(v) + '</button>').join('') + '</div>' +
+      '<div class="quick" id="p-chips">' + tenderChipsHTML() + '</div>' +
       '<div class="change" id="p-change-row"><span id="p-change-label">Change</span><b id="p-change"></b></div>';
   } else {
     if (pay.split) h += '<label class="f"><span>Amount (₱)</span><input id="p-amt" data-bind="amt" inputmode="decimal" value="' + esc(pay.amt) + '" placeholder="' + plain(f.remaining) + '"></label>';
@@ -3625,6 +3696,7 @@ function renderPayBlock() {
 }
 function updatePay() {
   if (!pay || !$('#p-sums')) return;
+  { const ch = $('#p-chips'); if (ch) { const h = tenderChipsHTML(); if (ch.innerHTML !== h) ch.innerHTML = h; } }
   const t = payTotals(), f = payForm(t);
   $('#p-sums').innerHTML = '<div class="trow"><span>Subtotal</span><span>' + peso(t.sub) + '</span></div>' +
     (discountAmount(t.sub) > 0 ? '<div class="trow"><span>Discount</span><span>−' + peso(Math.min(discountAmount(t.sub), t.sub)) + '</span></div>' : '') +
@@ -3651,7 +3723,7 @@ function updatePay() {
 }
 function onBind(t) {
   if (!pay) return;
-  const k = t.dataset.bind;
+  const k = t.dataset.bind; if (k === 'amt') pay.how = 'typed';
   pay[k] = t.type === 'checkbox' ? t.checked : t.value;
   if (k === 'split') { pay.parts = []; pay.amt = ''; pay.recv = false; pay.ref = ''; renderPayParts(); renderPayBlock(); }
   if (k === 'gcCode') { pay.gc = null; pay.gcMsg = ''; }
@@ -3729,7 +3801,7 @@ function confirmPay() {
   const cu = custById(cart.custId);
   const order = {
     id: uid(), no: nextOrderNo(), dev: settings.deviceCode || '', date: dayKey(), ts: Date.now(),
-    location: settings.location, type: cart.type, ref: cart.ref.trim(),
+    location: settings.location, type: cart.type, ref: cart.ref.trim(), cupMsg: String(cart.msg || '').trim().slice(0, 80),
     lines: lineObjs, cogs: round2(sum(lineObjs, l => l.cogs)), usage: usage, deducted: !!settings.trackStock, rush: rush,
     subtotal: t.sub, discount: t.discount,
     discountName: t.discount > 0 ? dParts.join(' + ') : '',
@@ -3749,10 +3821,18 @@ function confirmPay() {
   }
   orders.push(order); saveOrders();
   if (order.discount > 0) logAct('Discount applied', order.discountName + ' ' + peso(order.discount) + ' on ' + orderNo(order) + (order.discountBy ? ', approved by ' + order.discountBy : ''));
+  { const now = Date.now(), cashOnly = !pay.split && pay.method === 'Cash';
+    track('orders_paid'); track('pay_secs_total', Math.round((now - (pay.t0 || now)) / 1000)); if (cart.t0) track('order_build_secs_total', Math.round((now - cart.t0) / 1000));
+    track('lines_total', cart.lines.length); track('pay_' + (pay.split ? 'split' : pay.method.replace(/ /g, '_').toLowerCase()));
+    if (cashOnly) track('cash_amount_' + (pay.how || (pay.amt === '' ? 'exact' : 'typed')));
+    if (order.cupMsg) track('cup_message_used'); if (order.customerId) track('customer_attached'); if (order.discount > 0) track('discount_used'); }
   cart = newCart(); pay = null; ui.cartOpen = false;
   const c = $('#cart'); if (c) c.classList.remove('open');
   renderCart(); updateBadge(); showWarn();
-  showReceipt(order, true);
+  let printed = false;
+  if (settings.autoPrint === true) { try { printHTML(receiptHTML(order)); printed = true; track('receipt_auto_printed'); } catch (e) { /* the receipt window below still offers Print */ } }
+  if (settings.autoQueue === true && can('queue')) { track('after_pay_queue_auto'); setTab('queue'); return; }
+  showReceipt(order, true, printed);
 }
 
 /* ---------- Receipt ---------- */
@@ -3777,6 +3857,7 @@ function slipsHTML(o) {
       '<div class="shop">' + esc(l.name) + (l.label ? ' (' + esc(l.label) + ')' : '') + '</div>' +
       ms.map(m => '<div>' + esc(modName(m)) + '</div>').join('') +
       (l.note ? '<div class="r-note">' + esc(l.note) + '</div>' : '') +
+      (o.cupMsg ? '<div class="c slipmsg">' + esc(o.cupMsg) + '</div>' : '') +
       '<div>&nbsp;</div><div>Time: ' + esc(t) + '</div><div>Order: ' + orderNo(o) + '</div>' + (o.cashier ? '<div>By: ' + esc(o.cashier) + '</div>' : '') + loyal +
       '<div class="c shop" style="margin-top:4px">&gt;' + esc(String(o.type || '').toUpperCase()) + '&lt;</div>' +
       (qr && (!settings.slipQRLast || i === N - 1) ? '<div class="gqr" data-qr="' + esc(url) + '">' + makeQR(url) + '</div><div class="c">@' + esc(h) + '</div>' : '') +
@@ -3836,12 +3917,12 @@ function receiptText(o) {
   L.push('', settings.footer);
   return L.join('\n');
 }
-function showReceipt(o, justPaid) {
+function showReceipt(o, justPaid, printed) {
   openModal((justPaid ? '<svg class="okmark" viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="23"/><path d="M15 27l8 8 15-17"/></svg>' : '') + '<h2>' + (justPaid ? 'Order saved' : 'Receipt') + '</h2>' +
     '<div class="preview"><div class="w' + esc(settings.paper) + '" style="margin:0 auto">' + receiptHTML(o) + '</div></div>' +
-    '<div class="actions" style="flex-wrap:wrap"><button class="btn" data-act="close">' + (justPaid ? 'New order' : 'Close') + '</button>' +
+    '<div class="actions" style="flex-wrap:wrap"><button class="btn" data-act="close">' + (justPaid ? 'New order' : 'Close') + '</button>' + (justPaid && can('queue') ? '<button class="btn" data-act="to-queue">Show queue</button>' : '') +
     (o.email ? '<button class="btn" data-act="email-receipt" data-id="' + o.id + '">Email</button>' : '') + (navigator.share ? '<button class="btn" data-act="share-receipt" data-id="' + o.id + '">Share</button>' : '') +
-    '<button class="btn primary" data-act="print" data-id="' + o.id + '" data-focus>Print receipt</button></div>');
+    '<button class="btn primary" data-act="print" data-id="' + o.id + '" data-focus>' + (printed ? 'Print again' : 'Print receipt') + '</button></div>');
 }
 /* ---- Direct Bluetooth printing (ESC/POS) for 58 mm thermal printers such as the Officom OC PT210 ---- */
 const BT = { dev: null, ch: null };
@@ -3952,7 +4033,7 @@ async function htmlToEsc(html, cols, withLogo, minCm, tearMillis) {
       else {
         const t = c.textContent.trim(); if (!t) return;
         const ctr = cl.contains('c'), big = cl.contains('shop');
-        if (ctr) align(1); style(big, big);
+        if (ctr) align(1); style(big || cl.contains('slipmsg'), big);
         wrapText(asciiOf(t), cols).forEach(x => line(x));
         style(0, 0); align(0);
       }
@@ -4027,11 +4108,21 @@ function browserPrint(html) {
   st.textContent = '@media print{@page{margin:0;size:' + (settings.paper === 'A4' ? 'A4' : settings.paper + 'mm auto') + '}' + (settings.paper === 'A4' ? '' : '#receipt .rcpt{box-sizing:border-box;padding-bottom:' + tearMm() + 'mm}' + (minLenCm() ? '#receipt .rcpt:not(.slip){min-height:' + (minLenCm() * 10 + tearMm()) + 'mm;display:flex;flex-direction:column;justify-content:space-between}' : '')) + '}';
   window.print();
 }
+/* A print that failed stays on screen until it is retried or dismissed, so a missed receipt is never silent */
+let failedPrint = null;
+function hidePrintBar() { failedPrint = null; const b = $('#printbar'); if (b) b.remove(); }
+function showPrintBar(html, why) {
+  failedPrint = html;
+  let b = $('#printbar');
+  if (!b) { b = document.createElement('div'); b.id = 'printbar'; b.setAttribute('role', 'alert'); b.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;z-index:99999;background:#7A1F1F;color:#fff;border-radius:10px;padding:10px 12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;box-shadow:0 4px 16px rgba(0,0,0,.3)'; document.body.appendChild(b); }
+  b.innerHTML = '<span style="flex:1;min-width:160px"><b>Receipt did not print.</b> ' + esc(why || '') + '</span><button class="btn small" data-act="print-retry">Try again</button><button class="btn small" data-act="print-window">Use print window</button><button class="btn small" data-act="print-dismiss">Dismiss</button>';
+}
 function printHTML(html) {
   if (settings.printMode === 'bt' && settings.paper !== 'A4') {
-    btPrintHTML(html).then(function () { toast('Sent to printer'); }, function (e) {
-      toast(btErrText(e));
-      if (!(e && e.name === 'NotFoundError' && /cancel/i.test(e.message || ''))) browserPrint(html);
+    btPrintHTML(html).then(function () { toast('Sent to printer'); hidePrintBar(); }, function (e) {
+      if (e && e.name === 'NotFoundError' && /cancel/i.test(e.message || '')) { toast(btErrText(e)); return; }
+      if (e && e.message === 'NOBT') { toast(btErrText(e)); browserPrint(html); return; }   /* this browser has no Bluetooth: use the print window as before */
+      track('print_failed'); showPrintBar(html, btErrText(e));
     });
     return;
   }
@@ -4156,6 +4247,7 @@ function closeShiftSave() {
   logAct('Shift closed', s.location + ', difference ' + peso(s.diff));
   if (s.diff !== 0) notify('shiftDiff', 'Cash drawer ' + (s.diff < 0 ? 'short' : 'over'), (s.closedBy || 'A cashier') + ' closed the shift at ' + s.location + ' ' + (s.diff < 0 ? 'short' : 'over') + ' by ' + peso(Math.abs(s.diff)) + '.', 'shift');
   closeModal(); afterShiftChange();
+  if (settings.autoBackup !== false && can('settings')) { try { const bf = backupBuild(); downloadFile(bf.name, bf.text, 'text/plain'); logAct('Backup downloaded', 'automatically at shift close'); track('auto_backup'); toast('Backup file downloaded'); showWarn(); } catch (e) { /* the shift is already saved */ } }
   showShiftReport(s);
 }
 function shiftReportHTML(s) {
@@ -4382,6 +4474,9 @@ function onSettingChange(t, isChange) {
   if (path === 'trackStock') { buildNav(); updateBadge(); showWarn(); }
   if ($('#co-preview')) $('#co-preview').innerHTML = checkoutPreviewHTML();
   if (path === 'paper' || path.indexOf('tax') === 0 || path === 'serviceCharge' || ['shopName', 'tagline', 'printLogo', 'address', 'phone', 'tin', 'footer', 'rcptFormat', 'igHandle', 'slipQR', 'slipQRLast', 'rcptQR', 'qrText', 'qrCaption'].indexOf(path) >= 0) renderReceiptPreview();
+  if (path === 'rcptFormat' && typeof renderCart === 'function') renderCart();
+  if (path === 'cupTemplates' && isChange && ui.tab === 'settings') renderSettings();
+  if (path === 'cupMsgDefault' && !cart.lines.length) { cart.msg = val || ''; if (typeof renderCart === 'function') renderCart(); }
   if ((path === 'rcptFormat' || path === 'rcptQR') && ui.tab === 'settings') renderSettings();
 }
 function fileToDataURL(file, maxPx, cb, mime) {
@@ -4901,7 +4996,7 @@ function analyze(a, b, loc) {
   const bk = makeBuckets(a, b), map = {}; bk.list.forEach(x => { map[x.k] = x; });
   os.forEach(o => { const x = map[bk.keyOf(o.ts)]; if (x) { x.sales += net(o); x.cogs += (o.cogs || 0); x.orders++; } });
   R.bk = bk;
-  R.staff = {}; os.forEach(o => { const n = o.cashier || 'Unknown'; const s = R.staff[n] || (R.staff[n] = { orders: 0, sales: 0, disc: 0, voids: 0 }); s.orders++; s.sales += net(o); s.disc += (o.discount || 0); });
+  R.staff = {}; os.forEach(o => { const n = o.cashier || 'Unknown'; const s = R.staff[n] || (R.staff[n] = { orders: 0, sales: 0, disc: 0, voids: 0 }); s.orders++; s.sales += net(o); s.disc += (o.discount || 0); if (o.discount > 0) s.dn = (s.dn || 0) + 1; });
   vd.forEach(o => { const n = o.cashier || 'Unknown'; const s = R.staff[n] || (R.staff[n] = { orders: 0, sales: 0, disc: 0, voids: 0 }); s.voids++; });
   R.discBy = {}; os.forEach(o => { if (o.discount > 0) { const n = o.discountName || 'Discount'; const d = R.discBy[n] || (R.discBy[n] = { n: 0, amt: 0 }); d.n++; d.amt = round2(d.amt + o.discount); } });
   R.voidBy = {}; vd.forEach(o => { const n = o.voidReason || 'Other'; const d = R.voidBy[n] || (R.voidBy[n] = { n: 0, amt: 0 }); d.n++; d.amt = round2(d.amt + o.total); });
@@ -5006,6 +5101,14 @@ function insights(cur, prev) {
   if (low) add('bad', 'Low margin: ' + low.name + ' keeps only ' + low.margin.toFixed(0) + '% after ingredients. Consider raising its price.');
   const lows = lowStockList();
   if (lows.length) add('warn', lows.length + ' ingredient' + (lows.length === 1 ? ' is' : 's are') + ' at or below par: ' + lows.slice(0, 4).map(g => g.name).join(', ') + (lows.length > 4 ? '…' : '') + '.');
+  { /* watch list: unusual voids or discounts for one person compared with the rest of the team */
+    const names = Object.keys(cur.staff), tot = names.reduce((a, n) => a + cur.staff[n].orders, 0), totD = names.reduce((a, n) => a + (cur.staff[n].dn || 0), 0), avgD = tot ? totD / tot : 0;
+    names.forEach(n => {
+      const x = cur.staff[n], vr = x.orders + x.voids ? x.voids / (x.orders + x.voids) : 0, dn = x.dn || 0, dr = x.orders ? dn / x.orders : 0;
+      if (x.voids >= 3 && vr >= 0.1) add('warn', 'Watch: ' + n + ' voided ' + x.voids + ' orders (' + Math.round(vr * 100) + '% of their sales). Check the void reasons.');
+      if (x.orders >= 8 && dn >= 3 && dr > Math.max(0.15, avgD * 2)) add('warn', 'Watch: ' + n + ' gave a discount on ' + dn + ' of ' + x.orders + ' orders (' + Math.round(dr * 100) + '%), well above the team average.');
+    });
+  }
   const diff = round2(sum(cur.shifts, s => s.diff || 0)), off = cur.shifts.filter(s => s.diff !== 0).length;
   if (off) add('warn', 'The cash drawer was ' + (diff < 0 ? 'short' : 'over') + ' by ' + peso(Math.abs(diff)) + ' in total across ' + off + ' shift' + (off === 1 ? '' : 's') + '.');
   if (cur.discount > 0) add('info', 'Discounts given: ' + peso(cur.discount) + ' (' + (cur.discount / (cur.sales + cur.discount) * 100).toFixed(0) + '% of what sales would have been).');
@@ -5568,7 +5671,7 @@ const GUIDE = [
     '<li><b>Printer not in the list:</b> some PT210 units use older Bluetooth that browsers cannot see. Use option B.</li>' +
     '<li><b>Blank or garbled paper:</b> check the paper roll faces the right way (heat side out) and that Paper is set to 58 mm.</li>' +
     '<li><b>Peso sign:</b> the printer cannot draw ₱, so Bluetooth receipts show P instead (for example P120.00).</li>' +
-    '<li><b>QR code on receipts:</b> Settings → Receipt → “Print a QR code at the bottom of the receipt”. Put any web link (Instagram, Facebook page, review link, menu) as the QR content, or leave it empty for your Instagram page.</li><li><b>Cup slips:</b> Settings → Receipt → Receipt format. This prints one small slip per item (Item 1 of 3, name, add-ons, time, order type) with an Instagram QR code, to stick on cups. Tear or cut at the dotted line between slips.</li><li><b>Tear space:</b> every receipt, slip and report leaves about 18 mm of blank paper after the last line so you can tear without cutting the text. Type any value you like in Settings → Receipt → Blank paper below (15 to 20 mm is typical).</li><li><b>Receipt length:</b> every receipt is at least 11 cm long so they all look the same. Change it in Settings → Receipt → Shortest receipt. Longer orders print longer automatically.</li><li>Logo too dark or slow? Turn off “Print the Crema logo” in Settings → Receipt.</li></ul>' },
+    '<li><b>QR code on receipts:</b> Settings → Receipt → “Print a QR code at the bottom of the receipt”. Put any web link (Instagram, Facebook page, review link, menu) as the QR content, or leave it empty for your Instagram page.</li><li><b>If a receipt does not print:</b> a red bar appears at the bottom with Try again and Use print window. It stays until you act on it.</li><li><b>Wrong clock:</b> if the phone’s date or time is off, a message appears at the top. Set date and time to automatic in the phone settings.</li><li><b>Cash received:</b> in the payment window the Exact button is selected by default and the other buttons suggest the notes the customer is most likely to hand over, each showing the change. Tap one, or type the amount.</li><li><b>After payment:</b> tap Show queue next to New order to watch the countdown. The owner can turn on automatic receipt printing in Settings → Receipt (off by default).</li><li><b>Cup messages:</b> with Cup slips on, the order panel has a “Message for the cup” box. Pick a ready-made message from the list or type your own. It prints in bold on every slip of that order. The owner edits the ready-made list, and can choose one to print on every cup automatically, in Settings → Receipt.</li><li><b>Cup slips:</b> Settings → Receipt → Receipt format. This prints one small slip per item (Item 1 of 3, name, add-ons, time, order type) with an Instagram QR code, to stick on cups. Tear or cut at the dotted line between slips.</li><li><b>Tear space:</b> every receipt, slip and report leaves about 18 mm of blank paper after the last line so you can tear without cutting the text. Type any value you like in Settings → Receipt → Blank paper below (15 to 20 mm is typical).</li><li><b>Receipt length:</b> every receipt is at least 11 cm long so they all look the same. Change it in Settings → Receipt → Shortest receipt. Longer orders print longer automatically.</li><li>Logo too dark or slow? Turn off “Print the Crema logo” in Settings → Receipt.</li></ul>' },
   { id: 'day', t: 'A normal day, step by step', h:
     '<ol><li><b>Sign in</b> with your name and 4-digit PIN. Forgot it? Tap Forgot PIN and a manager will set a new one.</li>' +
     '<li><b>Clock in</b> from the menu under your name (top right).</li>' +
@@ -6501,6 +6604,9 @@ function buildAIExport(period, personal, req) {
     ['order_id', 'Join to orders.'], ['line_no', 'Join to order_lines.'], ['addon_id', 'Join to addons.'], ['addon_name', 'Name.'], ['addon_group', 'Group, e.g. Temperature or Flavor syrup.'], ['addon_unit_price', 'Price each.'], ['addon_qty', 'How many per item.'], ['addon_total', 'Price x qty x line quantity.']
   ], addonRows);
   const payRows = []; ords.forEach(o => orderPayments(o).forEach(p => payRows.push([o.id, p.method, p.amount, p.tendered == null ? '' : p.tendered, p.ref || '', p.balAfter == null ? '' : p.balAfter])));
+  const useRows = [], dv = settings.deviceCode || '';
+  Object.keys(usage.days).sort().forEach(d => { const t0 = new Date(d + 'T00:00:00').getTime(); if (!inR(t0 + 43200000)) return; Object.keys(usage.days[d]).forEach(u => Object.keys(usage.days[d][u]).forEach(m => useRows.push([d, dv, u, m, usage.days[d][u][m]]))); });
+  add('app_usage', 'How the POS app itself was used on THIS device (not sales). One row per day, staff member and metric. Metrics: tap:<button> = how many times a button was tapped (e.g. tap:charge, tap:confirm-pay, tap:tender, tap:print, tap:to-queue, tap:prep); screen:<tab> = times a screen was opened; orders_paid; pay_secs_total = seconds spent on the payment window (divide by orders_paid for average); order_build_secs_total = seconds from the first item added to payment (divide by orders_paid); lines_total = item lines sold; pay_cash / pay_gcash / pay_maya / pay_card / pay_gift_card / pay_split = payment methods used; cash_amount_exact / cash_amount_suggested / cash_amount_typed = how the cashier entered cash received (suggested = tapped a suggested note); receipt_printed (manual) and receipt_auto_printed; after_pay_queue_auto; cup_message_used; customer_attached; discount_used.', [['date', 'Day.'], ['device', 'Device code (blank if none set).'], ['user', 'Staff member signed in.'], ['metric', 'What was counted (see the table description).'], ['value', 'Count, or seconds for *_secs_total.']], useRows);
   add('payments', 'One row per payment (an order can be paid with several methods).', [['order_id', 'Join to orders.'], ['method', 'Cash, GCash, Maya, Card or Gift Card.'], ['amount', 'Amount applied to the order.'], ['cash_tendered', 'Cash handed over (cash only).'], ['reference', 'Reference number typed by the cashier.'], ['gift_card_balance_after', 'Gift card balance after this payment.']], payRows);
 
   /* ---- money in and out ---- */
@@ -6880,7 +6986,8 @@ function renderSettings() {
       '<div class="grid2"><label class="f"><span>Phone</span><input data-setting="phone" value="' + esc(S.phone) + '" placeholder="Optional"></label><label class="f"><span>TIN</span><input data-setting="tin" value="' + esc(S.tin) + '" placeholder="Optional"></label></div>' +
       '<label class="f"><span>Footer message</span><input data-setting="footer" value="' + esc(S.footer) + '"></label>' +
       '<label class="f"><span>Receipt format</span><select data-setting="rcptFormat"><option value="standard"' + (S.rcptFormat !== 'slips' ? ' selected' : '') + '>Standard receipt (one ticket with all items)</option><option value="slips"' + (S.rcptFormat === 'slips' ? ' selected' : '') + '>Cup slips (one small ticket per item, with QR)</option></select></label>' +
-      (S.rcptFormat === 'slips' ? '<label class="f"><span>Instagram handle for the QR code</span><input data-setting="igHandle" value="' + esc(S.igHandle || '') + '" placeholder="crema.icecreamcafe"></label>' + ck('slipQR', S.slipQR !== false, 'Print the Instagram QR code') + ck('slipQRLast', !!S.slipQRLast, 'QR on the last slip of each order only') : '') +
+      (S.rcptFormat === 'slips' ? '<label class="f"><span>Ready-made cup messages (one per line)</span><textarea data-setting="cupTemplates" rows="5" maxlength="900">' + esc(S.cupTemplates || '') + '</textarea></label><label class="f"><span>Message printed on every cup automatically</span><select data-setting="cupMsgDefault"><option value="">None (cashier chooses)</option>' + String(S.cupTemplates || '').split('\n').map(x => x.trim()).filter(Boolean).map(x => '<option value="' + esc(x) + '"' + (S.cupMsgDefault === x ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label><label class="f"><span>Instagram handle for the QR code</span><input data-setting="igHandle" value="' + esc(S.igHandle || '') + '" placeholder="crema.icecreamcafe"></label>' + ck('slipQR', S.slipQR !== false, 'Print the Instagram QR code') + ck('slipQRLast', !!S.slipQRLast, 'QR on the last slip of each order only') : '') +
+      ck('autoPrint', S.autoPrint === true, 'Print the receipt automatically after every payment (off by default)') + ck('autoQueue', S.autoQueue === true, 'Go straight to the order queue after payment (otherwise a Show queue button appears next to New order)') +
       ck('printLogo', S.printLogo !== false, 'Print the Crema logo at the top of receipts (standard format)') +
       (S.rcptFormat !== 'slips' ? ck('rcptQR', !!S.rcptQR, 'Print a QR code at the bottom of the receipt') + (S.rcptQR ? '<label class="f"><span>QR code content</span><input data-setting="qrText" value="' + esc(S.qrText || '') + '" placeholder="Leave empty to use the Instagram page below"></label><label class="f"><span>Text under the QR code</span><input data-setting="qrCaption" value="' + esc(S.qrCaption || '') + '" placeholder="e.g. Follow us on Instagram"></label><label class="f"><span>Instagram handle (used when the QR content is empty)</span><input data-setting="igHandle" value="' + esc(S.igHandle || '') + '" placeholder="crema.icecreamcafe"></label>' : '') : '') +
       '<label class="f"><span>Paper</span><select data-setting="paper"><option value="58"' + (S.paper === '58' ? ' selected' : '') + '>58 mm thermal</option><option value="80"' + (S.paper === '80' ? ' selected' : '') + '>80 mm thermal</option><option value="A4"' + (S.paper === 'A4' ? ' selected' : '') + '>A4 / inkjet</option></select></label>' +
@@ -6943,7 +7050,7 @@ function renderSettings() {
     })() + '<b class="small" style="display:block;margin-top:8px">Expense categories → cost lines</b><p class="muted small" style="margin-bottom:6px">Which line of the cost form each expense category counts toward.</p>' +
       expCats().map(c => '<label class="f"><span>' + esc(c) + '</span><select data-xcost="' + esc(c) + '">' + optHTML(COST_LINES.map(g => [g, g]), costLineFor(c)) + '</select></label>').join(''),
       'Used by the POS export format (Data for AI → Download as CSV, and the pos_export table) and by the period costs.') +
-    box('Backup', storageMeterHTML() + '<div class="btnrow"><button class="btn primary" data-act="backup">Download backup</button>' + (navigator.share ? '<button class="btn" data-act="backup-share">Share backup</button>' : '') + '<label class="btn">Restore from backup<input type="file" id="restore" hidden></label><button class="btn danger-o" data-act="menu-reset">Restore original menu</button></div>' + archiveHTML() + '<p class="muted small" style="margin-top:8px">Backup files contain staff PINs in a scrambled form that can be worked out. Keep them private and do not post them in group chats.</p>',
+    box('Backup', storageMeterHTML() + ck('autoBackup', S.autoBackup !== false, 'Download a backup file automatically when a shift is closed (on the main device)') + '<div class="btnrow"><button class="btn primary" data-act="backup">Download backup</button>' + (navigator.share ? '<button class="btn" data-act="backup-share">Share backup</button>' : '') + '<label class="btn">Restore from backup<input type="file" id="restore" hidden></label><button class="btn danger-o" data-act="menu-reset">Restore original menu</button></div>' + archiveHTML() + '<p class="muted small" style="margin-top:8px">Backup files contain staff PINs in a scrambled form that can be worked out. Keep them private and do not post them in group chats.</p>',
       'Everything is saved in this browser on this device. Download a backup regularly, and before clearing browser data. Staff are managed in the Team tab, and the activity log is in the Audit log tab.') +
     '</div>';
   renderReceiptPreview();
@@ -7155,11 +7262,15 @@ const handlers = {
   'cd-change': () => { if (!pay) return; pay.customOk = false; pay.custom = ''; pay.authBy = null; pay.authFor = null; if (pay.split && pay.parts.length) { pay.parts = []; renderPayParts(); renderPayBlock(); } renderPayDisc(); renderPayLoy(); updatePay(); },
   'roles-reset': async () => { if (await confirmBox('Put every role back to its standard permissions?', 'Reset', true)) { settings.rolePerms = {}; saveSettings(); logAct('Role permissions reset', ''); renderTeam(); } },
   method: el => { if (!pay) return; pay.method = el.dataset.v; pay.amt = ''; pay.ref = ''; pay.recv = false; renderPayBlock(); updatePay(); },
-  tender: el => { if (!pay) return; pay.amt = el.dataset.v === 'exact' ? '' : el.dataset.v; renderPayBlock(); updatePay(); },
+  tender: el => { if (!pay) return; pay.how = el.dataset.v === 'exact' ? 'exact' : 'suggested'; pay.amt = el.dataset.v === 'exact' ? '' : el.dataset.v; renderPayBlock(); updatePay(); },
   'split-add': () => splitAdd(),
   'part-del': el => { if (!pay) return; pay.parts.splice(Number(el.dataset.i), 1); renderPayParts(); renderPayBlock(); updatePay(); },
   'confirm-pay': () => confirmPay(),
-  print: el => { const o = orders.find(x => x.id === el.dataset.id); if (o) printHTML(receiptHTML(o)); },
+  print: el => { const o = orders.find(x => x.id === el.dataset.id); if (o) { track('receipt_printed'); printHTML(receiptHTML(o)); } },
+  'print-retry': () => { const h = failedPrint; hidePrintBar(); if (h) printHTML(h); },
+  'print-window': () => { const h = failedPrint; hidePrintBar(); if (h) browserPrint(h); },
+  'print-dismiss': () => hidePrintBar(),
+  'to-queue': () => { closeModal(); setTab('queue'); },
   reprint: el => { const o = orders.find(x => x.id === el.dataset.id); if (o) showReceipt(o, false); },
 
   /* queue */
@@ -7484,6 +7595,7 @@ document.addEventListener('click', function (e) {
   const el = e.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act;
   if (TICK[act]) tick();
+  if (!NO_TRACK[act]) track('tap:' + act);
   /* a form or payment window is never closed by an accidental tap outside it */
   if (act === 'overlay') { if (e.target === el && !$('#modal-root .modal').querySelector('input,select,textarea')) closeModal(); return; }
   if (act === 'overlay-top') { if (e.target === el) dismissTop(); return; }
@@ -7494,6 +7606,7 @@ function onFieldInput(e) {
   const t = e.target;
   if (t.id === 'search') { ui.search = t.value; renderGrid(); }
   else if (t.id === 'ref') { cart.ref = t.value; }
+  else if (t.id === 'cupmsg') { cart.msg = t.value; }
   else if (t.id === 'cs-cash') { updateCloseDiff(); }
   else if (t.dataset.bind) { onBind(t); }
   else if (t.dataset.setting) { onSettingChange(t, false); }
@@ -7576,6 +7689,8 @@ document.addEventListener('change', function (e) {
     fileToDataURL(t.files[0], 220, function (url) { itPhoto = url; const a = $('#it-ph'); if (a) a.innerHTML = '<img class="thumb big" src="' + url + '" alt="">'; }, 'image/jpeg');
   } else if (t.id === 'imp-dx' && t.files && t.files[0]) {
     readFileText(t.files[0], DX[ui.data.table].imp); t.value = '';
+  } else if (t.id === 'cupmsg-tpl') {
+    const tp = cupTemplates()[Number(t.value)]; if (tp != null) { cart.msg = tp; const i = $('#cupmsg'); if (i) i.value = tp; } t.value = '';
   } else if (t.id === 'sync-in' && t.files && t.files[0]) {
     importSync(t.files); t.value = '';
   } else if (t.id === 'sync-in-u' && t.files && t.files[0]) {
